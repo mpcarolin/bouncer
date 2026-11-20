@@ -186,6 +186,25 @@ describe("onboarding page", () => {
     expect(bar(root)).not.toBeNull();
   });
 
+  it("says in words when Chrome won't let the page follow a running download", async () => {
+    const { download, run } = steered();
+    const root = await open({ state: "downloading", onDevice: true }, download);
+    run.finish({ state: "downloading", reason: "download_error:NotAllowedError", onDevice: true });
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("didn't let this page follow the download"),
+    );
+    expect(root.textContent).toContain("carries on without this page");
+  });
+
+  it("a download that rejects says it stopped, not that the status couldn't be read", async () => {
+    const download: Downloader = () => Promise.reject(new Error("boom"));
+    const root = await open({ state: "downloadable", onDevice: true }, download);
+    button(root)?.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("stopped with an error"));
+    expect(root.textContent).not.toContain("couldn't read");
+    expect(button(root)?.textContent).toBe("Try again");
+  });
+
   it("points to the settings in the toolbar", async () => {
     const root = await open(available, steered().download);
     expect(root.textContent).toContain("toolbar");

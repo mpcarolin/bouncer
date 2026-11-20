@@ -13,7 +13,7 @@ const CHROME_REQUIREMENTS = [
 ];
 
 /** The model's status from the background, or `undefined` when it could not answer. */
-async function readStatus(p: PagePlatform): Promise<AiStatus | undefined> {
+export async function readStatus(p: PagePlatform): Promise<AiStatus | undefined> {
   try {
     return await p.send({ type: "ai", op: "status", args: [] });
   } catch {
@@ -66,12 +66,16 @@ function show(
     case "downloadable": {
       const button = h("button", { type: "button" }, "Download the model");
       button.addEventListener("click", () => follow(box, download));
+      const error = downloadError(status);
       box.replaceChildren(
         h(
           "p",
           {},
           "Bouncer reads banners with Chrome's on-device model, and it isn't downloaded yet. Nothing leaves your computer.",
         ),
+        ...(error
+          ? [h("p", { class: "warn" }, `The download didn't finish: Chrome reported ${error}.`)]
+          : []),
         button,
         meta,
       );
@@ -84,8 +88,15 @@ function show(
       }
       const button = h("button", { type: "button" }, "Show the download's progress");
       button.addEventListener("click", () => follow(box, download));
+      const error = downloadError(status);
       box.replaceChildren(
-        h("p", {}, "Chrome is still downloading its on-device model."),
+        h(
+          "p",
+          {},
+          error
+            ? `Chrome is still downloading its on-device model, but it didn't let this page follow the download (it reported ${error}). The download carries on without this page.`
+            : "Chrome is still downloading its on-device model.",
+        ),
         button,
         meta,
       );
@@ -119,7 +130,24 @@ function follow(box: HTMLElement, download: Downloader): void {
     percent.textContent = `${Math.round(fraction * 100)}%`;
   };
   // The downloader never rejects; this only keeps the page from sticking if one ever does.
-  download(onProgress)
-    .catch(() => undefined)
-    .then((status) => show(box, status, download, false));
+  download(onProgress).then(
+    (status) => show(box, status, download, false),
+    () => stopped(box, download),
+  );
 }
+
+/** A download that ended in an error the downloader didn't catch: say so and offer it again. */
+function stopped(box: HTMLElement, download: Downloader): void {
+  const button = h("button", { type: "button" }, "Try again");
+  button.addEventListener("click", () => follow(box, download));
+  box.replaceChildren(
+    h("p", { class: "warn" }, "The download stopped with an error before it finished."),
+    button,
+  );
+}
+
+/** The error Chrome gave the last download or attach, if the status carries one. */
+const downloadError = (status: AiStatus): string | undefined =>
+  status.reason?.startsWith("download_error:")
+    ? status.reason.slice("download_error:".length)
+    : undefined;

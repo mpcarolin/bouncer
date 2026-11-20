@@ -1,0 +1,672 @@
+/*
+ * The one stylesheet of Bouncer's pages: settings, onboarding, the popup, and the dev benchmark.
+ * System fonts and colours only: these pages load nothing from the network. Light and dark come
+ * from the system, through `light-dark()`.
+ */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f6f6f4, #1b1b1a);
+  --surface: light-dark(#ffffff, #262624);
+  --border: light-dark(#e4e2dd, #3a3935);
+  --divider: light-dark(#efede8, #32312e);
+  --control-border: light-dark(#c9c9c9, #55534e);
+  --text: light-dark(#1f1f1f, #e8e6e1);
+  --text-dim: light-dark(#6b6b6b, #a29f98);
+  --text-faint: light-dark(#888888, #8a8780);
+  --strong-bg: light-dark(#1f1f1f, #e8e6e1);
+  --strong-text: light-dark(#ffffff, #1b1b1a);
+  --link: light-dark(#0b57d0, #a8c7fa);
+  --focus: light-dark(#0b57d0, #a8c7fa);
+  --ok: light-dark(#17692d, #6fd58a);
+  --ok-bg: light-dark(#e6f4ea, #1d3a25);
+  --switch-on: light-dark(#1a7f37, #3fa45a);
+  --switch-off: light-dark(#c4c4c4, #5a5853);
+  --warn: light-dark(#7a5200, #f0c36b);
+  --warn-bg: light-dark(#fff1d6, #3d3015);
+  --warn-border: light-dark(#f0e2b8, #5a4820);
+  --ai: light-dark(#6639ba, #c8b2f5);
+  --ai-bg: light-dark(#f1ecfb, #33284a);
+  --error: light-dark(#a1401a, #f0a07a);
+  --highlight: light-dark(#fdf6e3, #33301f);
+  --radius: 10px;
+  --radius-sm: 6px;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* On body, not :root: Chrome gives an extension page's body a default font size of its own. */
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font:
+    14px / 1.45 system-ui,
+    sans-serif;
+}
+
+main {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 24px 16px 40px;
+}
+
+/* The dev benchmark's wide tables. */
+main.wide {
+  max-width: 72rem;
+}
+
+a {
+  color: var(--link);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+h1 {
+  font-size: 20px;
+  margin: 0;
+}
+
+/* A section's label: small, uppercase, above its card. */
+h2 {
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+  margin: 28px 0 8px 4px;
+}
+
+p {
+  margin: 0 0 8px;
+}
+
+p:last-child {
+  margin-bottom: 0;
+}
+
+ul {
+  margin: 4px 0 8px;
+  padding-left: 20px;
+}
+
+.dim {
+  color: var(--text-dim);
+}
+
+.ok {
+  color: var(--ok);
+}
+
+.warn {
+  color: var(--warn);
+}
+
+.error {
+  color: var(--error);
+}
+
+/* The page header: logo, name, and the global On | Off. */
+.hdr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.hdr h1 {
+  flex: 1;
+}
+
+.logo {
+  width: 32px;
+  height: 32px;
+  flex: none;
+}
+
+/* Controls. */
+button,
+select,
+input {
+  font: inherit;
+  font-size: 13px;
+  color: inherit;
+}
+
+button {
+  padding: 5px 12px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--text-faint);
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* A quiet text button: Remove, Forget, Show details. */
+button.link {
+  border: 0;
+  padding: 2px 4px;
+  background: none;
+  color: var(--text-faint);
+}
+
+button.link:hover:not(:disabled) {
+  color: var(--text);
+}
+
+button.link.accent {
+  color: var(--link);
+}
+
+select,
+input[type="text"] {
+  padding: 4px 8px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+input[type="text"] {
+  padding: 5px 8px;
+}
+
+input[type="text"][aria-invalid="true"] {
+  border-color: var(--error);
+}
+
+/* The On | Off segmented control (`on-off.ts`). */
+.seg {
+  display: inline-flex;
+  flex: none;
+  border: 1.5px solid var(--control-border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.seg button {
+  border: 0;
+  border-radius: 0;
+  padding: 5px 12px;
+  background: none;
+  color: var(--text-faint);
+}
+
+.seg button[aria-pressed="true"] {
+  background: var(--strong-bg);
+  color: var(--strong-text);
+  font-weight: 600;
+  cursor: default;
+}
+
+.seg button:focus-visible {
+  outline-offset: -3px;
+}
+
+/* A switch: a checkbox with `role="switch"`. */
+input.switch {
+  appearance: none;
+  margin: 0;
+  width: 34px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--switch-off);
+  position: relative;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+input.switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  transition: left 0.12s;
+}
+
+input.switch:checked {
+  background: var(--switch-on);
+}
+
+input.switch:checked::after {
+  left: 17px;
+}
+
+/* Cards of rows, with dividers between them. */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.card > * + * {
+  border-top: 1px solid var(--divider);
+}
+
+/* A row: title and explanation on the left, its control on the right. */
+.item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 16px;
+  padding: 12px 16px;
+  align-items: center;
+}
+
+.item .t {
+  font-weight: 550;
+}
+
+.item .d {
+  grid-column: 1;
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+
+.item .ctl {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+}
+
+.item .model {
+  grid-column: 1 / -1;
+  font-size: 13px;
+}
+
+main > .failed.card {
+  margin-bottom: 12px;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.list > li + li {
+  border-top: 1px solid var(--divider);
+}
+
+/* A card's lead-in text, above its list. */
+.intro {
+  padding: 12px 16px 10px;
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+
+/* A list row: a name and its action. */
+.entry {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  font-size: 13px;
+}
+
+.entry .name {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.entry .what {
+  color: var(--text-faint);
+}
+
+.entry.current {
+  background: var(--highlight);
+  box-shadow: inset 3px 0 var(--warn);
+}
+
+.empty {
+  padding: 10px 16px;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+/* The ignore-list's add box. */
+.add {
+  padding: 10px 16px;
+}
+
+.add form {
+  display: flex;
+  gap: 8px;
+}
+
+.add input {
+  flex: 1;
+  min-width: 0;
+}
+
+.add .error {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+}
+
+.add .error:empty {
+  display: none;
+}
+
+/* A card's footer of quiet links. */
+.foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 12px;
+  font-size: 12.5px;
+}
+
+.foot button.link {
+  color: var(--link);
+}
+
+/* A section that couldn't load, or a change that couldn't be saved. */
+.failed {
+  padding: 12px 16px;
+  color: var(--error);
+}
+
+[role="status"]:empty {
+  display: none;
+}
+
+/* Result chips. */
+.chip {
+  display: inline-block;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  font-weight: 600;
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.chip.ai {
+  background: var(--ai-bg);
+  color: var(--ai);
+}
+
+.chip.w {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+/* An amber note (the popup's model strip). */
+.note {
+  background: var(--warn-bg);
+  color: var(--warn);
+  padding: 7px 12px;
+  font-size: 12px;
+  border-top: 1px solid var(--warn-border);
+}
+
+/* The model's status box. */
+.model progress {
+  width: 200px;
+  vertical-align: middle;
+}
+
+.model button {
+  margin: 4px 0 8px;
+}
+
+.model .dim {
+  font-size: 12.5px;
+}
+
+/* The activity list. */
+table {
+  border-collapse: collapse;
+}
+
+table.activity {
+  width: 100%;
+  font-size: 12.5px;
+}
+
+.activity td {
+  padding: 8px 16px;
+  border-top: 1px solid var(--divider);
+  vertical-align: middle;
+}
+
+.activity tr:first-child td {
+  border-top: 0;
+}
+
+.activity td.site {
+  overflow-wrap: anywhere;
+}
+
+.activity td.chipcell {
+  padding-left: 0;
+  padding-right: 0;
+  width: 1%;
+}
+
+.activity td.when {
+  color: var(--text-faint);
+  white-space: nowrap;
+  text-align: right;
+  width: 1%;
+}
+
+/* The full decision log, behind "Show details". */
+.scroll {
+  overflow-x: auto;
+}
+
+table.log {
+  font-size: 12px;
+  width: 100%;
+}
+
+.log th,
+.log td {
+  text-align: left;
+  vertical-align: top;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.log th {
+  color: var(--text-dim);
+  font-weight: 600;
+}
+
+.log th,
+.log td {
+  white-space: nowrap;
+}
+
+.log tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+/* A page of prose (onboarding). */
+.prose > h2 {
+  margin-top: 24px;
+}
+
+.prose > p {
+  margin: 0 0 12px;
+}
+
+.prose .card {
+  padding: 12px 16px;
+  margin-bottom: 12px;
+}
+
+/* The toolbar popup. */
+body.popup {
+  width: 320px;
+  background: var(--surface);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.popup main {
+  max-width: none;
+  padding: 0;
+}
+
+.popup .brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 6px;
+}
+
+.popup .brand h1 {
+  font-size: 15px;
+}
+
+.popup .logo {
+  width: 16px;
+  height: 16px;
+}
+
+.popup .muted .logo {
+  filter: grayscale(1);
+}
+
+.popup .top,
+.popup .hints {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 6px 12px 4px;
+}
+
+.popup .hints {
+  padding: 0 12px 8px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.popup #global-hint {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.popup .seg button {
+  padding: 6px 12px;
+}
+
+/* The site button: this tab's site on (✓) or off (✕, struck through). */
+.popup button.site {
+  padding: 6px 8px;
+  border-width: 1.5px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.popup button.site.on {
+  border-color: var(--switch-on);
+  color: var(--ok);
+}
+
+.popup button.site.off {
+  color: var(--text-faint);
+}
+
+.popup button.site.off .host {
+  text-decoration: line-through;
+}
+
+.popup button.site.dimmed {
+  opacity: 0.5;
+}
+
+.popup .line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--divider);
+  font-size: 12.5px;
+}
+
+.popup .line > span:first-child {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.popup .line > span:last-child {
+  min-width: 0;
+  text-align: right;
+}
+
+.popup .line .clicked {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.popup .line .result {
+  font-weight: 600;
+}
+
+.popup .muted .line > span:last-child {
+  color: var(--text-faint);
+}
+
+.popup .msg,
+.popup .reload {
+  margin: 0;
+  padding: 7px 12px;
+  border-top: 1px solid var(--divider);
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+.popup .reload {
+  color: var(--text);
+  font-weight: 550;
+}
+
+.popup p.failed {
+  margin: 0;
+  padding: 7px 12px;
+  font-size: 12.5px;
+}
+
+.popup .note {
+  margin: 0;
+}
+
+.popup footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px 12px;
+  border-top: 1px solid var(--divider);
+  font-size: 12px;
+}

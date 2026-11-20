@@ -70,6 +70,7 @@ describe("chromeBackground.onMessage", () => {
           documentLifecycle: "prerender",
           url: "https://frame.example/x",
           tabUrl: "https://tab.example/",
+          extensionPage: false,
         },
       },
     ]);
@@ -92,6 +93,7 @@ describe("chromeBackground.onMessage", () => {
         documentLifecycle: "active",
         url: "chrome-extension://fake-extension-id/popup.html",
         tabUrl: "chrome-extension://fake-extension-id/popup.html",
+        extensionPage: true,
       },
     ]);
   });
@@ -186,13 +188,19 @@ describe("chromeBackground events and actions", () => {
     expect(removed).toEqual([12]);
   });
 
-  it("onActionClicked passes only the tab's url", () => {
+  it("onTopNavigated passes a top frame's commit, and no child frame's or prerender's", () => {
     const fc = installFakeChrome();
-    const tabs: unknown[] = [];
-    chromeBackground().onActionClicked((tab) => tabs.push(tab));
-    fc.clickAction({ id: 4, url: "https://a.test/page" });
-    fc.clickAction({ id: 5 });
-    expect(tabs).toEqual([{ url: "https://a.test/page" }, { url: undefined }]);
+    const seen: [number, string][] = [];
+    chromeBackground().onTopNavigated((tabId, documentId) => seen.push([tabId, documentId]));
+    fc.commit({ tabId: 3, frameId: 0, documentId: "a", documentLifecycle: "active" });
+    fc.commit({ tabId: 3, frameId: 2, documentId: "child", documentLifecycle: "active" });
+    fc.commit({ tabId: 3, frameId: 0, documentId: "pre", documentLifecycle: "prerender" });
+    fc.commit({ tabId: 3, frameId: 5, documentId: "pre2", documentLifecycle: "prerender" });
+    fc.commit({ tabId: 3, frameId: 0, documentId: "b", documentLifecycle: "active" });
+    expect(seen).toEqual([
+      [3, "a"],
+      [3, "b"],
+    ]);
   });
 
   it("onInstalled passes the reason", () => {
@@ -410,6 +418,39 @@ describe("chromePage", () => {
     await page.openPage("settings", { site: "a.test" });
     expect(fc.created.map((c) => c.url)).toEqual([`${EXTENSION_ORIGIN}/settings.html?site=a.test`]);
   });
+
+  it("pageStatus asks the background for that tab, and reads no answer as null", async () => {
+    installFakeChrome();
+    const asked: unknown[] = [];
+    let reply: unknown;
+    chromeBackground().onMessage(async (m) => {
+      asked.push(m);
+      return reply;
+    });
+    const status = { documentId: "d", site: "a.test", state: "none_found" };
+    reply = status;
+    expect(await chromePage().pageStatus(4)).toEqual(status);
+    reply = undefined;
+    expect(await chromePage().pageStatus(5)).toBeNull();
+    expect(asked).toEqual([
+      { type: "pageStatus", tabId: 4 },
+      { type: "pageStatus", tabId: 5 },
+    ]);
+  });
+
+  it("tab is the current window's active tab, or the one asked for; url is '' when untold", async () => {
+    const fc = installFakeChrome();
+    fc.tabs = [
+      { id: 3, url: "https://a.test/x" },
+      { id: 4, active: true },
+    ];
+    expect(await chromePage().tab()).toEqual({ id: 4, url: "" });
+    expect(fc.tabQueries).toEqual([{ active: true, currentWindow: true }]);
+    expect(await chromePage().tab(3)).toEqual({ id: 3, url: "https://a.test/x" });
+    fc.tabs = [];
+    expect(await chromePage().tab()).toBeNull();
+    await expect(chromePage().tab(3)).rejects.toThrow();
+  });
 });
 
 describe("the background over the Chrome adapters", () => {
@@ -439,7 +480,8 @@ describe("the background over the Chrome adapters", () => {
       message: 1,
       connect: 1,
       tabRemoved: 1,
-      action: 1,
+      committed: 1,
+      action: 0,
       installed: 1,
       startup: 1,
       storageChanged: 1,
@@ -457,16 +499,13 @@ describe("the background over the Chrome adapters", () => {
     expect(await content.send({ type: "claim" })).toEqual({ granted: false, reason: "already" });
   });
 
-  it("opens onboarding on install and settings, for the active site, on a toolbar click", async () => {
+  it("opens onboarding on install, and nothing on a toolbar click (the popup opens instead)", async () => {
     const fc = installFakeChrome();
     startBackground(chromeBackground(), provider);
     fc.installed("install");
     fc.clickAction({ url: "https://www.example.com/a" });
-    await vi.waitFor(() => expect(fc.created).toHaveLength(2));
-    expect(fc.created.map((c) => c.url)).toEqual([
-      `${EXTENSION_ORIGIN}/onboarding.html`,
-      `${EXTENSION_ORIGIN}/settings.html?site=www.example.com`,
-    ]);
+    await vi.waitFor(() => expect(fc.created).toHaveLength(1));
+    expect(fc.created.map((c) => c.url)).toEqual([`${EXTENSION_ORIGIN}/onboarding.html`]);
   });
 
   it("answers autoconsent's init in the sending frame, through tabs.sendMessage", async () => {

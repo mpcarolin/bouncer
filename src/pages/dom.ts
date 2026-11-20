@@ -21,5 +21,8 @@ export function saveFile(name: string, text: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+/** An error's message, for showing on a page. */
+export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
 /** What a field shows when a decision has nothing to say for it. */
 export const NONE = "–";

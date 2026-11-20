@@ -8,6 +8,7 @@ import { KeepWarm } from "./keep-warm.ts";
 import { isLearnedRule, LearnedRules } from "./learned.ts";
 import { DecisionLog, type LogEntry } from "./log.ts";
 import { type AiRequest, isAcMessage, isToBackground, type ToBackground } from "./messages.ts";
+import { initialState, PageStatuses } from "./page-status.ts";
 import type { BackgroundPlatform, Sender } from "./platform.ts";
 import { report } from "./report.ts";
 import { enabledFor, loadSettings, SETTINGS_KEY, siteOf } from "./settings.ts";
@@ -27,6 +28,8 @@ export interface BackgroundApp {
   readonly log: DecisionLog;
   /** The learned rules (§2h), in local storage; one instance, as for the log. */
   readonly rules: LearnedRules;
+  /** Each tab's page record, which the popup reads; one instance, as for the arbiter. */
+  readonly pages: PageStatuses;
   /** autoconsent's host, over the same arbiter and log; absent without `acLib`. */
   readonly autoconsent?: AutoconsentHost;
 }
@@ -37,19 +40,6 @@ const refuse = (error: string): Promise<AiResult<never>> =>
     error,
     meta: { ms: 0, cold: false, onDevice: true } satisfies AiMeta,
   });
-
-/** The settings page's `site` query: the hostname of an http(s) page, else nothing. */
-function siteQuery(url: string | undefined): Record<string, string> | undefined {
-  if (!url) return undefined;
-  try {
-    const u = new URL(url);
-    return (u.protocol === "http:" || u.protocol === "https:") && u.hostname
-      ? { site: u.hostname }
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 /**
  * Composes the background: routes Bouncer's messages to the arbiter, the AI provider (through a
@@ -69,8 +59,10 @@ export function startBackground(
   const arbiter = new Arbiter(p.session);
   const log = new DecisionLog(p.local);
   const rules = new LearnedRules(p.local);
+  const pages = new PageStatuses(p.session);
   const autoconsent =
-    opts.acLib && new AutoconsentHost(p, arbiter, log, opts.acLib, () => loadSettings(p.local));
+    opts.acLib &&
+    new AutoconsentHost(p, arbiter, log, opts.acLib, () => loadSettings(p.local), undefined, pages);
 
   /** The budgeted provider per top document, keyed `${tabId}:${documentId}`. */
   const budgets = new Map<string, AiProvider>();
@@ -102,10 +94,18 @@ export function startBackground(
     return from.tabId >= 0 && from.frameId === 0 ? siteOf(from.tabUrl || from.url) : "";
   }
 
-  /** Marks the sender's tab when its page's banner was dismissed. */
-  function marked(e: Pick<LogEntry, "path" | "outcome">, from: Sender): void {
+  /**
+   * Marks the sender's tab when its page's banner was dismissed, and records the decision as its
+   * page's. A top frame names its page; another frame's decision is taken as the current page's.
+   */
+  async function marked(e: LogEntry, from: Sender): Promise<void> {
+    if (from.tabId < 0) return;
     const b = badgeFor(e);
-    if (b && from.tabId >= 0) markTab(p, from.tabId, b);
+    if (b) markTab(p, from.tabId, b);
+    const page = from.frameId === 0 ? from.documentId : undefined;
+    await pages
+      .decided(from.tabId, page, e)
+      .catch((err) => report(`failed to record tab ${from.tabId}'s page status`, err));
   }
 
   async function hello(from: Sender) {
@@ -126,6 +126,19 @@ export function startBackground(
     // tab's site, not its own.
     const enabled = hasTab && enabledFor(settings, from.tabUrl || from.url);
     const site = ruleSite(from);
+    if (hasTab && from.frameId === 0) {
+      // A cosmetic record, as the badge is: not awaited, and a failure there must not stop the
+      // page's work. It is queued on the tab's page-status chain before the reply goes out, so
+      // the page's later `log` and `logPatch` land on this document's record.
+      pages
+        .page(
+          from.tabId,
+          from.documentId,
+          site,
+          initialState(settings, site, from.tabUrl || from.url),
+        )
+        .catch((e) => report(`failed to reset tab ${from.tabId}'s page status`, e));
+    }
     return {
       enabled,
       settings,
@@ -176,14 +189,19 @@ export function startBackground(
           return await ai(msg, from);
         case "log": {
           const id = await log.add(msg.entry);
-          marked(msg.entry, from);
+          await marked({ ...msg.entry, id }, from);
           return { id };
         }
         case "logPatch": {
           const patched = await log.patch(msg.id, msg.patch);
-          if (patched) marked(patched, from);
+          if (patched) await marked(patched, from);
           return undefined;
         }
+        case "pageStatus":
+          // The popup's question: a web page has no business reading another tab's.
+          return from.extensionPage && typeof msg.tabId === "number"
+            ? await pages.get(msg.tabId)
+            : null;
         case "saveRule":
           return await saveRule(msg.rule, from);
         case "discardRule":
@@ -213,10 +231,16 @@ export function startBackground(
     // Only here, never on navigation: `topDocument` handles a new page within the tab.
     arbiter.forget(tabId).catch((e) => report(`failed to forget tab ${tabId}`, e));
     autoconsent?.forget(tabId).catch((e) => report(`autoconsent failed to forget tab ${tabId}`, e));
+    // After autoconsent's `forget` has queued its last patches, which then find no record.
+    pages.forget(tabId).catch((e) => report(`failed to forget tab ${tabId}'s page status`, e));
   });
 
-  p.onActionClicked((tab) => {
-    p.openPage("settings", siteQuery(tab.url)).catch((e) => report("failed to open settings", e));
+  // A page with no hello (a `chrome://` page, the Web Store) or a back/forward restore (no new
+  // hello) would otherwise leave the last page's record showing.
+  p.onTopNavigated((tabId, documentId) => {
+    pages
+      .committed(tabId, documentId)
+      .catch((e) => report(`failed to clear tab ${tabId}'s page status`, e));
   });
 
   p.onInstalled((reason) => {
@@ -235,5 +259,5 @@ export function startBackground(
   });
   keepWarm();
 
-  return { arbiter, log, rules, autoconsent };
+  return { arbiter, log, rules, pages, autoconsent };
 }

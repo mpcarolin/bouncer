@@ -1,145 +1,113 @@
 import type { KV } from "../../core/platform.ts";
-import { loadSettings, type Settings, saveSettings, siteOf } from "../../core/settings.ts";
+import { loadSettings, type Settings } from "../../core/settings.ts";
+import type { Change } from "../changer.ts";
 import { h } from "../dom.ts";
+import { enabledControl } from "../on-off.ts";
 
-/**
- * Applies one change to the stored settings: load, change one field, save. Changes are queued, so
- * quick clicks can't overwrite each other, and each starts from what is stored now. The page is
- * the settings' only writer; the background only reads them.
- */
-function changer(kv: KV, onError: (e: unknown) => void): (change: (s: Settings) => void) => void {
-  let queue: Promise<void> = Promise.resolve();
-  return (change) => {
-    queue = queue
-      .then(async () => {
-        const s = await loadSettings(kv);
-        change(s);
-        await saveSettings(kv, s);
-      })
-      .catch(onError);
-  };
+/** Fills `box` with the global On | Off. */
+export async function mountEnabled(box: HTMLElement, kv: KV, change: Change): Promise<void> {
+  const settings = await loadSettings(kv);
+  box.replaceChildren(enabledControl(settings.enabled, change));
 }
 
-function checkbox(
-  text: string,
-  checked: boolean,
-  onToggle: (on: boolean) => void,
-): HTMLLabelElement {
-  const input = h("input", { type: "checkbox" });
-  input.checked = checked;
-  input.addEventListener("change", () => onToggle(input.checked));
-  return h("label", { class: "row" }, input, ` ${text}`);
-}
+let rows = 0;
 
-function choice<T extends string>(
-  legend: string,
+/** A row of the card: a title, a one-line explanation, and a `<select>` on the right. */
+function selectRow<T extends string>(
+  title: string,
+  explanation: string,
   options: readonly (readonly [T, string])[],
   current: T,
   onPick: (value: T) => void,
-  hint?: string,
-): HTMLFieldSetElement {
-  const name = `choice-${legend}`;
-  const radios = options.map(([value, text]) => {
-    const input = h("input", { type: "radio", name });
-    input.checked = value === current;
-    input.addEventListener("change", () => onPick(value));
-    return h("label", { class: "row" }, input, ` ${text}`);
-  });
+): HTMLElement {
+  const id = `row-${++rows}`;
+  const select = h("select", { "aria-labelledby": `${id}-t`, "aria-describedby": `${id}-d` });
+  for (const [value, text] of options) {
+    const option = h("option", { value }, text);
+    option.selected = value === current;
+    select.append(option);
+  }
+  select.addEventListener("change", () => onPick(select.value as T));
   return h(
-    "fieldset",
-    {},
-    h("legend", {}, legend),
-    ...radios,
-    ...(hint ? [h("p", { class: "dim" }, hint)] : []),
+    "div",
+    { class: "item" },
+    h("div", { class: "t", id: `${id}-t` }, title),
+    h("div", { class: "d", id: `${id}-d` }, explanation),
+    h("div", { class: "ctl" }, select),
   );
 }
 
-/** Whether `site` is among the disabled sites, which may be stored with or without `www.`. */
-const sameSite = (stored: string, site: string) => siteOf(`https://${stored}/`) === site;
-
-/**
- * Fills `box` with the switches. `host` is the hostname the settings page was opened for (the
- * active tab's), or nothing when it was opened without one or the tab was not a website.
- */
-export async function mountControls(
-  box: HTMLElement,
-  kv: KV,
-  host: string | undefined,
-): Promise<void> {
+/** Fills `card` with what Bouncer does when a banner can't simply be refused. */
+export async function mountBehaviour(card: HTMLElement, kv: KV, change: Change): Promise<void> {
   const settings = await loadSettings(kv);
-  const status = h("p", { class: "warn", role: "status" });
-  const change = changer(kv, (e) => {
-    status.textContent = `Couldn't save: ${e instanceof Error ? e.message : String(e)}`;
-  });
-  const site = host ? siteOf(`https://${host}/`) : "";
-
-  box.replaceChildren(
-    checkbox("Bouncer is on", settings.enabled, (on) =>
-      change((s) => {
-        s.enabled = on;
-      }),
-    ),
-    ...(site
-      ? [
-          checkbox(
-            `Disable on this site (${site})`,
-            settings.disabledSites.some((d) => sameSite(d, site)),
-            (off) =>
-              change((s) => {
-                s.disabledSites = s.disabledSites.filter((d) => !sameSite(d, site));
-                if (off) s.disabledSites.push(site);
-              }),
-          ),
-        ]
-      : []),
-    choice(
-      "When a banner offers only Close",
+  const set = (apply: (s: Settings) => void) => void change(apply);
+  card.replaceChildren(
+    selectRow(
+      'Offers only "Close"',
+      "Some banners have no reject button, only an ×.",
       [
-        ["click", "click Close"],
-        ["leave", "leave it"],
+        ["click", "Click Close"],
+        ["leave", "Leave it"],
       ],
       settings.closeAction,
       (value) =>
-        change((s) => {
+        set((s) => {
           s.closeAction = value;
         }),
     ),
-    choice(
-      "When a banner offers no way to refuse",
+    selectRow(
+      "Offers no way to refuse",
+      '"Agree" clicks the banner\'s OK or Agree button, which accepts its cookies.',
       [
-        ["leave", "leave it"],
-        ["agree", "agree to dismiss"],
+        ["leave", "Leave it"],
+        ["agree", "Agree to dismiss"],
       ],
       settings.agreeToDismiss ? "agree" : "leave",
       (value) =>
-        change((s) => {
+        set((s) => {
           s.agreeToDismiss = value === "agree";
         }),
-      "Agreeing clicks the banner's OK or Agree button, which accepts its cookies.",
     ),
-    choice(
-      "When a dismissal fails",
+    selectRow(
+      "Can't be dismissed",
+      "Bouncer hid or clicked something, but couldn't confirm the banner went away.",
       [
-        ["restore", "put it back"],
-        ["keep_hidden", "keep it hidden"],
+        ["restore", "Put it back"],
+        ["keep_hidden", "Keep it hidden"],
       ],
       settings.onFailed,
       (value) =>
-        change((s) => {
+        set((s) => {
           s.onFailed = value;
         }),
-      "This is for when Bouncer has hidden or clicked something and the banner is not verifiably gone.",
     ),
-    checkbox("Keep the on-device model loaded", settings.keepModelWarm, (on) =>
-      change((s) => {
-        s.keepModelWarm = on;
-      }),
-    ),
+  );
+}
+
+/** Fills `box` with the switch that keeps the on-device model loaded. */
+export async function mountKeepWarm(box: HTMLElement, kv: KV, change: Change): Promise<void> {
+  const settings = await loadSettings(kv);
+  const input = h("input", {
+    type: "checkbox",
+    role: "switch",
+    class: "switch",
+    "aria-labelledby": "keep-warm-t",
+    "aria-describedby": "keep-warm-d",
+  });
+  input.checked = settings.keepModelWarm;
+  input.addEventListener("change", () => {
+    const on = input.checked;
+    void change((s) => {
+      s.keepModelWarm = on;
+    });
+  });
+  box.replaceChildren(
+    h("div", { class: "t", id: "keep-warm-t" }, "Keep it loaded"),
     h(
-      "p",
-      { class: "dim" },
-      "Banners the model handles are then refused without first waiting about 10 seconds for it to load. The model stays in memory for as long as Chrome is open.",
+      "div",
+      { class: "d", id: "keep-warm-d" },
+      "Skips the ~10 s load before the first AI decision. The model stays in memory while Chrome is open.",
     ),
-    status,
+    h("div", { class: "ctl" }, input),
   );
 }

@@ -5,10 +5,10 @@ test("chrome manifest asks for the minimum", () => {
   const m = buildManifest("chrome", { version: "0.1.0" });
   expect(m.manifest_version).toBe(3);
   expect(m.minimum_chrome_version).toBe("138");
-  expect(m.permissions).toEqual(["storage", "scripting"]);
+  expect(m.permissions).toEqual(["storage", "scripting", "webNavigation"]);
   expect(m.host_permissions).toEqual(["<all_urls>"]);
   expect(m.background).toEqual({ service_worker: "background.js", type: "module" });
-  expect(m.action?.default_popup).toBeUndefined(); // the icon opens the settings page
+  expect(m.action?.default_popup).toBe("popup.html");
   expect(m.action?.default_title).toBe("Bouncer");
   const [ac, own] = m.content_scripts ?? [];
   expect(ac).toMatchObject({

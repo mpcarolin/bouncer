@@ -653,6 +653,7 @@ describe("the message handler's contract with the platform", () => {
     documentLifecycle: "active",
     url: "https://example.com/",
     tabUrl: "https://example.com/",
+    extensionPage: false,
   };
 
   function handlerOf() {
@@ -716,22 +717,7 @@ describe("tab removal", () => {
   });
 });
 
-describe("toolbar icon and install", () => {
-  it("opens settings for the active tab's site", async () => {
-    const { bg } = started();
-    bg.clickAction({ url: "https://news.example.com/story?id=1" });
-    expect(bg.openedWith).toEqual([{ page: "settings", query: { site: "news.example.com" } }]);
-  });
-
-  it("opens settings with no site when there is no usable URL", async () => {
-    const { bg } = started();
-    for (const url of [undefined, "", "not a url", "about:blank", "chrome://extensions/"]) {
-      bg.clickAction({ url });
-    }
-    expect(bg.openedWith).toHaveLength(5);
-    for (const call of bg.openedWith) expect(call).toEqual({ page: "settings", query: undefined });
-  });
-
+describe("install", () => {
   it("opens onboarding on install, and on nothing else", async () => {
     const { bg } = started();
     bg.install("update");
@@ -747,8 +733,7 @@ describe("toolbar icon and install", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     bg.openPage = () => Promise.reject(new Error("no tabs"));
     bg.install("install");
-    bg.clickAction({ url: "https://a.example/" });
-    await vi.waitFor(() => expect(error).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(error).toHaveBeenCalledTimes(1));
   });
 });
 

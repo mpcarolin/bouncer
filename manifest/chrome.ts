@@ -10,10 +10,20 @@ export function buildManifest(
     version: opts.version,
     description: "Refuses cookie consent banners.",
     minimum_chrome_version: "138",
-    permissions: ["storage", "scripting"],
+    permissions: ["storage", "scripting", "webNavigation"],
     host_permissions: ["<all_urls>"],
     background: { service_worker: "background.js", type: "module" },
-    action: { default_title: "Bouncer" },
+    icons: {
+      16: "icons/icon-16.png",
+      32: "icons/icon-32.png",
+      48: "icons/icon-48.png",
+      128: "icons/icon-128.png",
+    },
+    action: {
+      default_title: "Bouncer",
+      default_popup: "popup.html",
+      default_icon: { 16: "icons/icon-16.png", 32: "icons/icon-32.png" },
+    },
     content_scripts: [
       {
         matches: ["<all_urls>"],

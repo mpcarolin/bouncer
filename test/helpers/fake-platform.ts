@@ -29,9 +29,10 @@ import type {
  *   `documentId`, when the call names one) match: every
  *   message lands in its `inbox` (autoconsent's too, since its content script shares the frame),
  *   and Bouncer's own also reach the `onMessage` handlers.
- * - `fakePage(bg)` is an extension page (settings, onboarding): it shares the background's
- *   `local`, as the extension's pages share `chrome.storage.local`, and its messages reach the
- *   background's handler from a sender with no tab.
+ * - `fakePage(bg, tab?)` is an extension page (settings, onboarding, the popup): it shares the
+ *   background's `local`, as the extension's pages share `chrome.storage.local`, and its messages
+ *   reach the background's handler from a sender with no tab. `tab` is the tab its `tab()`
+ *   reports, for the popup.
  */
 
 export class MemoryKV implements KV {
@@ -67,8 +68,8 @@ export interface FakeBackground extends BackgroundPlatform {
   restart(): void;
   /** Fire the registered `onTabRemoved` callbacks. */
   removeTab(tabId: number): void;
-  /** Fire the registered `onActionClicked` callbacks (the toolbar icon was clicked). */
-  clickAction(tab: { url?: string }): void;
+  /** Fire the registered `onTopNavigated` callbacks: the tab's top frame committed `documentId`. */
+  navigate(tabId: number, documentId: string): void;
   /** Fire the registered `onInstalled` callbacks. */
   install(reason: string): void;
   /** Fire the registered `onStartup` callbacks (the browser started). */
@@ -102,7 +103,7 @@ export interface FakeBackground extends BackgroundPlatform {
 export function fakeBackground(): FakeBackground {
   let messageHandler: MessageHandler | undefined;
   let tabRemovedHandlers: ((tabId: number) => void)[] = [];
-  let actionHandlers: ((tab: { url?: string }) => void)[] = [];
+  let topNavigatedHandlers: ((tabId: number, documentId: string) => void)[] = [];
   let installedHandlers: ((reason: string) => void)[] = [];
   let startupHandlers: (() => void)[] = [];
   let localChangedHandlers: ((keys: string[]) => void)[] = [];
@@ -129,8 +130,8 @@ export function fakeBackground(): FakeBackground {
     onTabRemoved(cb) {
       tabRemovedHandlers.push(cb);
     },
-    onActionClicked(cb) {
-      actionHandlers.push(cb);
+    onTopNavigated(cb) {
+      topNavigatedHandlers.push(cb);
     },
     onInstalled(cb) {
       installedHandlers.push(cb);
@@ -180,7 +181,7 @@ export function fakeBackground(): FakeBackground {
     restart() {
       messageHandler = undefined;
       tabRemovedHandlers = [];
-      actionHandlers = [];
+      topNavigatedHandlers = [];
       installedHandlers = [];
       startupHandlers = [];
       localChangedHandlers = [];
@@ -189,8 +190,8 @@ export function fakeBackground(): FakeBackground {
     removeTab(tabId) {
       for (const cb of tabRemovedHandlers) cb(tabId);
     },
-    clickAction(tab) {
-      for (const cb of actionHandlers) cb({ ...tab });
+    navigate(tabId, documentId) {
+      for (const cb of topNavigatedHandlers) cb(tabId, documentId);
     },
     install(reason) {
       for (const cb of installedHandlers) cb(reason);
@@ -236,6 +237,7 @@ export function fakeContent(bg: FakeBackground, sender: Partial<Sender> = {}): F
       documentId: "doc-1",
       documentLifecycle: "active",
       tabUrl: url,
+      extensionPage: false,
       ...sender,
       url,
     },
@@ -259,14 +261,40 @@ const PAGE_SENDER: Sender = {
   documentLifecycle: "active",
   url: "chrome-extension://fake-extension-id/settings.html",
   tabUrl: "chrome-extension://fake-extension-id/settings.html",
+  extensionPage: true,
 };
 
-export function fakePage(bg: FakeBackground): PagePlatform {
-  return {
+export interface FakePage extends PagePlatform {
+  /** What `tab()` answers, for any id or none: the tab a popup was opened over. Mutable. */
+  shownTab: { id: number; url: string } | null;
+  /** `tab()` calls, with the id each asked for. */
+  tabCalls: (number | undefined)[];
+  /** `openPage` calls, in order. */
+  openedWith: { page: PageName; query?: Record<string, string> }[];
+}
+
+export function fakePage(
+  bg: FakeBackground,
+  shownTab: { id: number; url: string } | null = null,
+): FakePage {
+  const page: FakePage = {
     local: bg.local,
+    shownTab,
+    tabCalls: [],
+    openedWith: [],
     send<M extends ToBackground>(m: M) {
       return bg.deliver(m, PAGE_SENDER) as Promise<ReplyOf<M> | undefined>;
     },
-    async openPage() {},
+    async openPage(p, query) {
+      page.openedWith.push({ page: p, query: query && { ...query } });
+    },
+    async pageStatus(tabId) {
+      return (await page.send({ type: "pageStatus", tabId })) ?? null;
+    },
+    async tab(tabId) {
+      page.tabCalls.push(tabId);
+      return page.shownTab && { ...page.shownTab };
+    },
   };
+  return page;
 }

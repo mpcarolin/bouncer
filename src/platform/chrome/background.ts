@@ -40,6 +40,7 @@ export function chromeAcLib(): AcLib {
  * tabId -1, and one with no frame gets frameId -1, so it can never pass for a page's top frame
  * (frameId 0). `url` is the frame's own and `tabUrl` the tab's; each falls back to the other.
  * Chrome names the lifecycle of every document that sends; a sender with none is no prerender.
+ * Only the extension's own pages have its origin: its content scripts run in web pages only.
  */
 function toSender(s: chrome.runtime.MessageSender): Sender {
   return {
@@ -49,6 +50,7 @@ function toSender(s: chrome.runtime.MessageSender): Sender {
     documentLifecycle: s.documentLifecycle ?? "active",
     url: s.url ?? s.tab?.url ?? "",
     tabUrl: s.tab?.url ?? s.url ?? "",
+    extensionPage: (s.url ?? "").startsWith(chrome.runtime.getURL("")),
   };
 }
 
@@ -99,8 +101,15 @@ export function chromeBackground(): BackgroundPlatform {
       chrome.tabs.onRemoved.addListener((tabId) => cb(tabId));
     },
 
-    onActionClicked(cb) {
-      chrome.action.onClicked.addListener((tab) => cb({ url: tab.url }));
+    /**
+     * A prerendered page commits in a frame tree of its own, with a frame id other than 0 and the
+     * lifecycle `prerender`; both are checked. A `documentId` is in every commit from Chrome 106.
+     */
+    onTopNavigated(cb) {
+      chrome.webNavigation.onCommitted.addListener((d) => {
+        if (d.frameId !== 0 || d.tabId < 0 || d.documentLifecycle === "prerender") return;
+        if (d.documentId) cb(d.tabId, d.documentId);
+      });
     },
 
     onInstalled(cb) {

@@ -1,5 +1,5 @@
 // The Store build (`pnpm build` → dist/chrome) against what may ship: no mock provider, no
-// benchmark page, and exactly the permissions Task 1 set. No browser is needed. The e2e build
+// benchmark page, and exactly the permissions it needs. No browser is needed. The e2e build
 // must not carry the benchmark either.
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -42,12 +42,21 @@ test("neither the Store build nor the e2e build has the benchmark page, or any o
   }
 });
 
-test("the Store build's manifest asks for exactly storage, scripting and all URLs", async () => {
+test("the Store build's manifest asks for exactly storage, scripting, webNavigation and all URLs", async () => {
   const manifest = JSON.parse(await readFile(join(STORE, "manifest.json"), "utf8"));
   expect(manifest.manifest_version).toBe(3);
   expect(manifest.minimum_chrome_version).toBe("138");
-  expect(manifest.permissions).toEqual(["storage", "scripting"]);
+  expect(manifest.permissions).toEqual(["storage", "scripting", "webNavigation"]);
   expect(manifest.host_permissions).toEqual(["<all_urls>"]);
   expect(manifest).not.toHaveProperty("optional_permissions");
   expect(manifest).not.toHaveProperty("optional_host_permissions");
+});
+
+test("every icon the Store build's manifest names is in the build", async () => {
+  const manifest = JSON.parse(await readFile(join(STORE, "manifest.json"), "utf8"));
+  const paths = [...Object.values(manifest.icons), ...Object.values(manifest.action.default_icon)];
+  expect(Object.keys(manifest.icons)).toEqual(["16", "32", "48", "128"]);
+  const built = await files(STORE);
+  for (const p of paths) expect(built).toContain(p);
+  expect(built).toContain("icon.svg");
 });

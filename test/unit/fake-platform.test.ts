@@ -146,17 +146,13 @@ describe("fake platform", () => {
     expect(removed).toEqual([]);
   });
 
-  it("records opened pages with their query, and drops action/install handlers on restart", async () => {
+  it("records opened pages with their query, and drops install handlers on restart", async () => {
     const bg = fakeBackground();
-    const clicks: unknown[] = [];
     const installs: string[] = [];
-    bg.onActionClicked((tab) => clicks.push(tab));
     bg.onInstalled((reason) => installs.push(reason));
-    bg.clickAction({ url: "https://a.test/" });
     bg.install("install");
     await bg.openPage("settings", { site: "a.test" });
     await bg.openPage("onboarding");
-    expect(clicks).toEqual([{ url: "https://a.test/" }]);
     expect(installs).toEqual(["install"]);
     expect(bg.opened).toEqual(["settings", "onboarding"]);
     expect(bg.openedWith).toEqual([
@@ -164,9 +160,7 @@ describe("fake platform", () => {
       { page: "onboarding", query: undefined },
     ]);
     bg.restart();
-    bg.clickAction({});
     bg.install("update");
-    expect(clicks).toHaveLength(1);
     expect(installs).toHaveLength(1);
   });
 

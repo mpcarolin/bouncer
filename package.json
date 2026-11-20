@@ -12,6 +12,7 @@
     "build": "node scripts/build.ts --mode production",
     "build:dev": "node scripts/build.ts --mode development",
     "build:e2e": "node scripts/build.ts --mode e2e",
+    "icons": "node scripts/icons.ts",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "check": "tsc --noEmit && node scripts/check-core-imports.ts",

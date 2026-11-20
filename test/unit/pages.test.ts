@@ -16,7 +16,7 @@ describe("extension pages", () => {
   const pages = Object.keys(PAGE_SOURCES) as PageName[];
 
   it("each has the source HTML the build takes as its input", () => {
-    expect([...pages].sort()).toEqual(["onboarding", "settings"]);
+    expect([...pages].sort()).toEqual(["onboarding", "popup", "settings"]);
     for (const page of pages) expect(existsSync(PAGE_SOURCES[page])).toBe(true);
   });
 
@@ -38,8 +38,8 @@ describe("the benchmark page", () => {
   });
 
   it("is emitted by the development build only", () => {
-    expect(names("development")).toEqual(["settings", "onboarding", "bench"]);
-    expect(names("production")).toEqual(["settings", "onboarding"]);
-    expect(names("e2e")).toEqual(["settings", "onboarding"]);
+    expect(names("development")).toEqual(["settings", "onboarding", "popup", "bench"]);
+    expect(names("production")).toEqual(["settings", "onboarding", "popup"]);
+    expect(names("e2e")).toEqual(["settings", "onboarding", "popup"]);
   });
 });

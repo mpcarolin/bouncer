@@ -18,15 +18,21 @@ export async function renderOnboarding(
   opts: OnboardingOptions = {},
 ): Promise<void> {
   const model = h("div", { class: "model" });
+  root.classList.add("prose");
   root.replaceChildren(
-    h("h1", {}, "Bouncer"),
+    h(
+      "header",
+      { class: "hdr" },
+      h("img", { class: "logo", src: "icon.svg", alt: "", width: "32", height: "32" }),
+      h("h1", {}, "Bouncer"),
+    ),
     h(
       "p",
       {},
       "Bouncer refuses cookie banners for you. It reads each banner with Chrome's on-device model, so nothing about the pages you visit leaves your computer.",
     ),
     h("h2", {}, "The on-device model"),
-    model,
+    h("div", { class: "card" }, model),
     h(
       "p",
       { class: "dim" },

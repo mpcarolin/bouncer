@@ -1,6 +1,7 @@
 import type { AiResult, AiStatus } from "./ai.ts";
 import type { LearnedRule } from "./learned.ts";
 import type { LogEntry } from "./log.ts";
+import type { PageStatus } from "./page-status.ts";
 import type { Settings } from "./settings.ts";
 import type { Control, Label, Outcome, SerialisedBanner } from "./types.ts";
 
@@ -23,7 +24,9 @@ export type ToBackground =
   | { type: "log"; entry: Omit<LogEntry, "id"> }
   | { type: "logPatch"; id: string; patch: Partial<LogEntry> }
   | { type: "saveRule"; rule: LearnedRule }
-  | { type: "discardRule"; site: string };
+  | { type: "discardRule"; site: string }
+  /** From an extension page (the popup): what Bouncer did on that tab's page. */
+  | { type: "pageStatus"; tabId: number };
 
 export type ToContent =
   | { type: "acDetected" } // top-frame cmpDetected: freeze the scroll snapshot
@@ -139,6 +142,7 @@ const TO_BACKGROUND_TYPES: Record<ToBackground["type"], true> = {
   logPatch: true,
   saveRule: true,
   discardRule: true,
+  pageStatus: true,
 };
 
 const TO_CONTENT_TYPES: Record<ToContent["type"], true> = {
@@ -203,6 +207,8 @@ interface Replies {
   /** `stored`: the background stored the rule (or removed it) for the sender's own site. */
   saveRule: { stored: boolean };
   discardRule: { stored: boolean };
+  /** `null`: no hello ever came from that tab's page, or there is no such tab. */
+  pageStatus: PageStatus | null;
 }
 
 /** The reply type for a message, chosen by its `type` (and, for `ai`, its `op`). */

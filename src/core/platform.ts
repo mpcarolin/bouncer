@@ -1,5 +1,6 @@
 import type { Badge } from "./badge.ts";
 import type { FrameMessage, ReplyOf, ToBackground, ToContent } from "./messages.ts";
+import type { PageStatus } from "./page-status.ts";
 
 export interface KV {
   get<T>(k: string): Promise<T | undefined>;
@@ -29,9 +30,14 @@ export interface Sender {
   url: string;
   /** The URL of the tab the frame is in, i.e. the page the user is on. `url` if unknown. */
   tabUrl: string;
+  /**
+   * One of Bouncer's own pages (settings, onboarding, the popup), in a tab or not; never a content
+   * script, which runs only in web pages.
+   */
+  extensionPage: boolean;
 }
 
-export type PageName = "settings" | "onboarding";
+export type PageName = "settings" | "onboarding" | "popup";
 
 export interface BackgroundPlatform {
   /** Survives browser restarts. */
@@ -52,8 +58,12 @@ export interface BackgroundPlatform {
     documentId?: string,
   ): Promise<void>;
   onTabRemoved(cb: (tabId: number) => void): void;
-  /** The toolbar icon was clicked. `url` is the active tab's, when the browser exposes it. */
-  onActionClicked(cb: (tab: { url?: string }) => void): void;
+  /**
+   * The tab's top frame committed `documentId`, the page the tab now shows: a new page, a reload,
+   * or one restored from the back/forward cache (which sends no new hello). Not for a page loading
+   * unseen (prerendered), nor for a navigation within the document.
+   */
+  onTopNavigated(cb: (tabId: number, documentId: string) => void): void;
   /** `reason` is the browser's word for why: `install`, `update`, … */
   onInstalled(cb: (reason: string) => void): void;
   /** The browser started with this profile. Listening for it starts the background then too. */
@@ -91,4 +101,16 @@ export interface PagePlatform {
   /** As `ContentPlatform.send`. */
   send<M extends ToBackground>(m: M): Promise<ReplyOf<M> | undefined>;
   openPage(p: PageName, query?: Record<string, string>): Promise<void>;
+  /**
+   * What Bouncer did on that tab's current page, from the background. `null` when no hello ever
+   * came from it (a `chrome://` page, the Web Store, a page loaded before install), or when the
+   * background could not answer.
+   */
+  pageStatus(tabId: number): Promise<PageStatus | null>;
+  /**
+   * The tab `tabId`, or with none the active tab of the current window (the one a popup was
+   * opened over). `url` is "" when the browser doesn't tell it, as for a page Bouncer has no host
+   * permission on (`chrome://`). `null` when there is no such tab.
+   */
+  tab(tabId?: number): Promise<{ id: number; url: string } | null>;
 }

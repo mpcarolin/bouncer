@@ -3,7 +3,9 @@ import {
   DEFAULT_SETTINGS,
   enabledFor,
   loadSettings,
+  sameSite,
   saveSettings,
+  siteFromInput,
 } from "../../src/core/settings.ts";
 import { fakeBackground } from "../helpers/fake-platform.ts";
 
@@ -71,5 +73,46 @@ describe("settings", () => {
   it("enabledFor is false when globally disabled or the URL is unparseable", () => {
     expect(enabledFor({ ...DEFAULT_SETTINGS, enabled: false }, "https://a.com/")).toBe(false);
     expect(enabledFor(DEFAULT_SETTINGS, "not a url")).toBe(false);
+  });
+
+  it("siteFromInput normalises what a person types to the site the settings name", () => {
+    for (const [typed, site] of [
+      ["example.com", "example.com"],
+      ["  Example.COM  ", "example.com"],
+      ["www.example.com", "example.com"],
+      ["https://www.x.com/path?q=1#f", "x.com"],
+      ["http://news.example:8080/", "news.example"],
+      ["intranet.example.org", "intranet.example.org"],
+      ["localhost", "localhost"],
+      ["192.168.1.1", "192.168.1.1"],
+      ["xn--bcher-kva.example", "xn--bcher-kva.example"],
+      ["bücher.example", "xn--bcher-kva.example"],
+    ]) {
+      expect(siteFromInput(typed as string), typed).toBe(site);
+    }
+  });
+
+  it("siteFromInput refuses what isn't a hostname", () => {
+    for (const typed of [
+      "",
+      "   ",
+      "not a site",
+      "nodots",
+      "javascript:alert(1)",
+      "ftp://files.example",
+      "user:pw@example.com",
+      "-bad-.example",
+      "a..b",
+      "https://",
+      "example.com/../x y",
+    ]) {
+      expect(siteFromInput(typed), typed).toBe("");
+    }
+  });
+
+  it("sameSite ignores www. and case on either side", () => {
+    expect(sameSite("www.example.com", "example.com")).toBe(true);
+    expect(sameSite("Example.com", "www.EXAMPLE.com")).toBe(true);
+    expect(sameSite("example.com", "example.org")).toBe(false);
   });
 });

@@ -56,6 +56,34 @@ export function siteOf(url: string): string {
   }
 }
 
+/**
+ * The site someone typed or a query named, as the settings name sites: `https://www.x.com/path`,
+ * `www.x.com` and `X.com` are all `x.com`. "" when it isn't a hostname: it must survive a URL
+ * round-trip unchanged apart from case, scheme, `www.`, port and path, with no credentials, and
+ * be a dotted name, an IP address or `localhost`.
+ */
+export function siteFromInput(input: string): string {
+  const text = input.trim();
+  if (!text || /\s/.test(text)) return "";
+  let url: URL;
+  try {
+    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
+  } catch {
+    return "";
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+  if (url.username || url.password) return "";
+  const host = bareHost(url.hostname);
+  if (!/^(\[[0-9a-f:.]+\]|[a-z0-9-]+(\.[a-z0-9-]+)*)$/.test(host)) return "";
+  if (host.split(".").some((label) => label.startsWith("-") || label.endsWith("-"))) return "";
+  return host.includes(".") || host.startsWith("[") || host === "localhost" ? host : "";
+}
+
+/** Whether two stored or typed sites name the same site (either may carry `www.`). */
+export function sameSite(a: string, b: string): boolean {
+  return bareHost(a) === bareHost(b);
+}
+
 /** Matches on the hostname without `www.`. An unparseable URL is treated as not enabled. */
 export function enabledFor(s: Settings, url: string): boolean {
   if (!s.enabled) return false;

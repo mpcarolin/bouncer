@@ -3,6 +3,7 @@ import { markTab, RULE_BADGE } from "./badge.ts";
 import { AC_OPTOUT_TIMEOUT_MS, PRERENDER_HOLDS_PER_TAB } from "./config.ts";
 import type { DecisionLog, LogEntry } from "./log.ts";
 import type { AcMessage, AutoconsentConfig, FrameMessage } from "./messages.ts";
+import type { PageEntry, PageStatuses } from "./page-status.ts";
 import type { BackgroundPlatform, Sender } from "./platform.ts";
 import { report } from "./report.ts";
 import { enabledFor, type Settings, siteOf } from "./settings.ts";
@@ -63,6 +64,16 @@ type Phase = "optingOut" | "finishing" | "selfTesting" | "timedOut" | "ended";
 interface OptOut {
   /** The log entry; absent if it couldn't be written. */
   entryId?: string;
+  /**
+   * What the page record was told, when the log entry couldn't be written: its patches are then
+   * applied here, so the popup still follows the opt-out the badge shows.
+   */
+  unlogged?: PageEntry;
+  /**
+   * The tab's top document when the opt-out began: the page its outcome is recorded for. Absent
+   * when none was on record, and the outcome is then the tab's current page's.
+   */
+  top?: string;
   phase: Phase;
   /** Epoch ms, from the injected clock. Set only while `optingOut`, `finishing` or `selfTesting`. */
   deadline?: number;
@@ -204,6 +215,8 @@ export class AutoconsentHost {
     private readonly lib: AcLib,
     private readonly settings: () => Promise<Settings>,
     private readonly clock: Clock = realClock,
+    /** Where each tab's page record is kept; without it, decisions are only logged. */
+    private readonly pages?: PageStatuses,
   ) {
     this.ready = this.recover().catch((e) => report("failed to recover autoconsent deadlines", e));
   }
@@ -457,6 +470,8 @@ export class AutoconsentHost {
     if (!sendOptOut) {
       frame.refused = true;
       await this.logAdd(
+        tabId,
+        top,
         this.entry(from, cmp, now, {
           outcome: "deferred",
           notes: ["popupFound after bouncer claim"],
@@ -467,15 +482,27 @@ export class AutoconsentHost {
     // Stored and armed before autoconsent is told to act, so even a worker stopped from here on
     // ends this opt-out. If it can't be stored, autoconsent is not told.
     const deadline = now + AC_OPTOUT_TIMEOUT_MS;
-    const optOut: OptOut = { phase: "optingOut", deadline };
+    const optOut: OptOut = { phase: "optingOut", deadline, top };
     frame.optOut = optOut;
     await this.persist(s);
     this.arm(tabId, frameId, deadline);
     this.toFrame(s, frameId, { type: "optOut" });
     this.toFrame(s, 0, { type: "acPopupFound" });
-    optOut.entryId = await this.logAdd(
-      this.entry(from, cmp, now, { outcome: "working", t: { found: now } }),
-    );
+    const e = this.entry(from, cmp, now, { outcome: "working", t: { found: now } });
+    optOut.entryId = await this.logAdd(tabId, top, e);
+    if (optOut.entryId === undefined) {
+      // Unique per frame's opt-out, and never a log id (those are UUIDs).
+      const id = `unlogged:${tabId}:${from.frameId}:${now}`;
+      optOut.unlogged = {
+        id,
+        path: e.path,
+        rule: e.rule,
+        outcome: e.outcome,
+        clicked: e.clicked,
+        t: e.t,
+      };
+      await this.toPage(tabId, top, optOut.unlogged);
+    }
   }
 
   private async optOutResult(
@@ -516,7 +543,7 @@ export class AutoconsentHost {
     o.deadline = now + AC_OPTOUT_TIMEOUT_MS;
     this.arm(s.tabId, frameId, o.deadline);
     this.toFrame(s, frameId, { type: "selfTest" });
-    await this.logPatch(o, { t: { gone: now } });
+    await this.logPatch(s.tabId, o, { t: { gone: now } });
   }
 
   private async selfTestResult(ok: boolean, s: Step, frameId: number): Promise<void> {
@@ -570,7 +597,7 @@ export class AutoconsentHost {
     this.stop(s.tabId, frameId, o, "ended");
     this.toFrame(s, 0, { type: "acOutcome", outcome });
     markTab(this.p, s.tabId, RULE_BADGE);
-    await this.logPatch(o, { outcome, ...patch });
+    await this.logPatch(s.tabId, o, { outcome, ...patch });
   }
 
   /**
@@ -596,7 +623,7 @@ export class AutoconsentHost {
       o.watching = stillRunning;
     }
     this.toFrame(s, 0, { type: "acOutcome", outcome: "failed" });
-    await this.logPatch(o, { outcome: "failed", reason });
+    await this.logPatch(s.tabId, o, { outcome: "failed", reason });
   }
 
   /** The deadline passed (§1, "Bouncer's own opt-out timeout"). */
@@ -628,9 +655,9 @@ export class AutoconsentHost {
     this.stop(tabId, frameId, o, "ended");
     o.watching = false;
     if (phase === "optingOut" || phase === "finishing") {
-      await this.logPatch(o, { outcome: "failed", reason });
+      await this.logPatch(tabId, o, { outcome: "failed", reason });
     } else if (phase === "selfTesting") {
-      await this.logPatch(o, {
+      await this.logPatch(tabId, o, {
         outcome: "dismissed_unverified",
         verification: "self_test_unanswered",
       });
@@ -768,23 +795,48 @@ export class AutoconsentHost {
     this.p.sendToFrame(tabId, frameId, msg, documentId).catch(() => {});
   }
 
-  /** The decision log is a record, not a gate: a failed write never stops an opt-out or a put-back. */
-  private async logAdd(e: Omit<LogEntry, "id">): Promise<string | undefined> {
+  /**
+   * The decision log is a record, not a gate: a failed write never stops an opt-out or a put-back.
+   * The page record is told only of a written entry; `popupFound` covers an unwritten opt-out.
+   */
+  private async logAdd(
+    tabId: number,
+    top: string | undefined,
+    e: Omit<LogEntry, "id">,
+  ): Promise<string | undefined> {
+    let id: string;
     try {
-      return await this.log.add(e);
+      id = await this.log.add(e);
     } catch (err) {
       report("failed to log an autoconsent decision", err);
       return undefined;
     }
+    await this.toPage(tabId, top, { ...e, id });
+    return id;
   }
 
-  private async logPatch(o: OptOut, patch: Partial<LogEntry>): Promise<void> {
-    if (o.entryId === undefined) return;
+  /** Patches the opt-out's entry, and the page record with it, whether or not the log has it. */
+  private async logPatch(tabId: number, o: OptOut, patch: Partial<LogEntry>): Promise<void> {
+    if (o.entryId === undefined) {
+      if (!o.unlogged) return;
+      const { outcome, reason, clicked } = { ...o.unlogged, ...patch };
+      o.unlogged = { ...o.unlogged, outcome, reason, clicked, t: { ...o.unlogged.t, ...patch.t } };
+      return this.toPage(tabId, o.top, o.unlogged);
+    }
+    let patched: LogEntry | undefined;
     try {
-      await this.log.patch(o.entryId, patch);
+      patched = await this.log.patch(o.entryId, patch);
     } catch (err) {
       report("failed to log an autoconsent outcome", err);
     }
+    if (patched) await this.toPage(tabId, o.top, patched);
+  }
+
+  /** The decision is the tab's page's (`top`, its top document), whichever frame made it. */
+  private async toPage(tabId: number, top: string | undefined, e: PageEntry): Promise<void> {
+    await this.pages
+      ?.decided(tabId, top, e)
+      .catch((err) => report(`failed to record tab ${tabId}'s page status`, err));
   }
 
   private entry(

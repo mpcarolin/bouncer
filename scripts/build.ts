@@ -34,6 +34,10 @@ await cp(join(acRoot, "dist/addon-mv3/content.bundle.js"), join(vendorDir, "cont
 await cp(join(acRoot, "dist/addon-mv3/compact-rules.json"), join(vendorDir, "compact-rules.json"));
 await cp(join(acRoot, "LICENSE"), join(vendorDir, "LICENSE"));
 
+// The icon PNGs are rendered ahead of time by `pnpm icons`; the SVG is for extension pages.
+await cp("assets/icons", join(outDir, "icons"), { recursive: true });
+await cp("assets/icon.svg", join(outDir, "icon.svg"));
+
 const { version } = JSON.parse(await readFile("package.json", "utf8")) as { version: string };
 await writeFile(
   join(outDir, "manifest.json"),

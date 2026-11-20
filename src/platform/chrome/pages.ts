@@ -4,6 +4,7 @@ import type { PageName } from "../../core/platform.ts";
 export const PAGE_SOURCES: Record<PageName, string> = {
   settings: "src/pages/settings/index.html",
   onboarding: "src/pages/onboarding/index.html",
+  popup: "src/pages/popup/index.html",
 };
 
 /**

@@ -91,6 +91,13 @@ export interface FakeChrome {
   sendError: Error | undefined;
   /** `tabs.create` calls. */
   created: { url?: string }[];
+  /**
+   * The browser's tabs, for `tabs.query` and `tabs.get`. `query` answers the `active` ones (as if
+   * all were in the current window); `get` rejects for an id not here, as Chrome does.
+   */
+  tabs: { id: number; url?: string; active?: boolean }[];
+  /** `tabs.query` calls. */
+  tabQueries: unknown[];
   /** `scripting.executeScript` calls. */
   scripts: ExecuteScriptCall[];
   /** The `result` of the one frame `executeScript` reports, unless `scriptResults` is set. */
@@ -105,7 +112,14 @@ export interface FakeChrome {
   actionError: Error | undefined;
   /** Listener counts, to check that registration happened. */
   listenerCounts(): Record<
-    "message" | "connect" | "tabRemoved" | "action" | "installed" | "startup" | "storageChanged",
+    | "message"
+    | "connect"
+    | "tabRemoved"
+    | "committed"
+    | "action"
+    | "installed"
+    | "startup"
+    | "storageChanged",
     number
   >;
   /** `runtime.getPlatformInfo` calls. */
@@ -113,6 +127,8 @@ export interface FakeChrome {
   /** Dispatch a message to the `onMessage` listeners as Chrome would. */
   deliver(msg: unknown, sender?: FakeSender): Delivery;
   removeTab(tabId: number): void;
+  /** Fire `webNavigation.onCommitted` with these details. */
+  commit(details: Partial<chrome.webNavigation.WebNavigationTransitionCallbackDetails>): void;
   clickAction(tab: { id?: number; url?: string }): void;
   /**
    * A content script's `runtime.connect({ name })`. `accepted` is false when no `onConnect`
@@ -139,6 +155,9 @@ export function installFakeChrome(): FakeChrome {
     boolean | undefined
   >();
   const onTabRemoved = new FakeEvent<[tabId: number]>();
+  const onCommitted = new FakeEvent<
+    [details: Partial<chrome.webNavigation.WebNavigationTransitionCallbackDetails>]
+  >();
   const onClicked = new FakeEvent<[tab: { id?: number; url?: string }]>();
   const onInstalled = new FakeEvent<[details: { reason: string }]>();
   const onConnect = new FakeEvent<[port: chrome.runtime.Port]>();
@@ -157,6 +176,8 @@ export function installFakeChrome(): FakeChrome {
     sendReply: undefined,
     sendError: undefined,
     created: [],
+    tabs: [],
+    tabQueries: [],
     scripts: [],
     scriptResult: undefined,
     scriptResults: undefined,
@@ -168,6 +189,7 @@ export function installFakeChrome(): FakeChrome {
       message: onMessage.listeners.length,
       connect: onConnect.listeners.length,
       tabRemoved: onTabRemoved.listeners.length,
+      committed: onCommitted.listeners.length,
       action: onClicked.listeners.length,
       installed: onInstalled.listeners.length,
       startup: onStartup.listeners.length,
@@ -195,6 +217,7 @@ export function installFakeChrome(): FakeChrome {
       return { returned: keepOpen ? true : returns[0], repliedSync, responses, reply };
     },
     removeTab: (tabId) => void onTabRemoved.fire(tabId),
+    commit: (details) => void onCommitted.fire(structuredClone(details)),
     clickAction: (tab) => void onClicked.fire(tab),
     connect(name) {
       const opened = { accepted: onConnect.listeners.length > 0, disconnected: false };
@@ -245,12 +268,22 @@ export function installFakeChrome(): FakeChrome {
         fc.created.push({ ...props });
         return { id: 99, ...props };
       },
+      query: async (info: { active?: boolean }) => {
+        fc.tabQueries.push(structuredClone(info));
+        return fc.tabs.filter((t) => info.active === undefined || !!t.active === info.active);
+      },
+      get: async (tabId: number) => {
+        const tab = fc.tabs.find((t) => t.id === tabId);
+        if (!tab) throw new Error(`No tab with id: ${tabId}.`);
+        return { ...tab };
+      },
       sendMessage: async (tabId: number, msg: unknown, options?: unknown) => {
         fc.sent.push({ tabId, msg: structuredClone(msg), options });
         if (fc.sendError) throw fc.sendError;
         return fc.sendReply;
       },
     },
+    webNavigation: { onCommitted },
     action: {
       onClicked,
       ...Object.fromEntries(

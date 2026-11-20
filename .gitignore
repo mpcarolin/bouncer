@@ -3,3 +3,5 @@ node_modules/
 dist/
 test-results/
 __screenshots__/
+.superpowers/
+.claude/worktrees/
