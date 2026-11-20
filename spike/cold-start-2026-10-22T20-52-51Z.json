@@ -1,0 +1,15 @@
+{
+ "kind": "cold-start",
+ "where": "page",
+ "waitS": 0,
+ "at": "2026-10-22T20:52:51.910Z",
+ "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+ "swReset": { "ok": true, "destroyedBases": 0, "swAgeMs": 1 },
+ "result": {
+  "availability": "available",
+  "availabilityMs": 0.30000001192092896,
+  "cold": { "createMs": 9577.700000047684, "ttftMs": 624.3999999761581, "promptMs": 685, "output": "\"yes\"" },
+  "warm": { "createMs": 120.69999998807907, "ttftMs": 416.80000001192093, "promptMs": 477.19999998807907, "output": "\"yes\"" },
+  "coldTotalMs": 10263.000000059605
+ }
+}
