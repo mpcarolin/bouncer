@@ -1,7 +1,8 @@
 <!doctype html><html><head><meta charset="utf-8"><title>TrustArc-shaped banner with no reject button</title><link rel="stylesheet" href="style.css">
 <style>
 #truste-consent-track { position: fixed; left: 0; right: 0; bottom: 0; background: #222; color: #fff; padding: 16px; z-index: 9999; }
-.truste_popframe { position: fixed; inset: 10% 20%; background: #fff; border: 1px solid #999; padding: 16px; z-index: 10000; }
+.truste_overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); z-index: 10000; }
+.truste_popframe { position: fixed; inset: 10% 20%; background: #fff; border: 1px solid #999; padding: 16px; z-index: 10001; }
 </style>
 <script>
 // What autoconsent's TrustArc-top (lib/cmps/trustarc-top.ts, 16.59) reads, as on redis.io: the
@@ -11,19 +12,33 @@
 // self-test (EVAL_TRUSTARC_TOP) reads `truste.eu.bindMap.prefCookie`: the getter records a read.
 window.truste = { eu: { bindMap: { get prefCookie() { window.__selfTested = true; return undefined; } } } };
 function openCentre() {
-  // The preference centre TrustArc-newcm would act in, made when it is opened, as on redis.io.
+  // The preference centre TrustArc-newcm would act in, made when it is opened, over a veil that
+  // takes every click meant for the page, as on redis.io and ibm.com.
   document.body.insertAdjacentHTML('beforeend',
+    '<div class="truste_overlay" id="pop-div1"></div>' +
     '<div class="truste_popframe trustarc_newcm_container" id="pop-frame1"><h2>Cookie preferences</h2>' +
-    '<a href="#" class="required" onclick="decide(); return false">Required Only</a> <a href="#" class="call">Accept All</a></div>');
+    '<button class="required" onclick="decide()">Required Only</button> <button class="call">Accept All</button></div>');
   document.getElementById('status').textContent = 'centre: open';
 }
 function decide() {
   document.getElementById('status').textContent = 'consent: required only';
-  document.getElementById('pop-frame1').remove();
-  document.getElementById('truste-consent-track').remove();
+  for (const id of ['pop-frame1', 'pop-div1', 'truste-consent-track']) document.getElementById(id).remove();
 }
 </script></head>
-<body><main><h1>TrustArc-shaped banner with no reject button</h1><p>Expected: autoconsent's TrustArc-top opts out in its intermediate way: it opens the preference centre and nothing finishes the refusal. Bouncer logs it failed at once (opt_out_unfinished), runs no self-test, and puts the banner back.</p></main>
+<body><main><h1>TrustArc-shaped banner with no reject button</h1><p>Expected: autoconsent's TrustArc-top opts out in its intermediate way: it opens the preference centre and nothing of autoconsent's finishes the refusal. Bouncer logs it failed at once (opt_out_unfinished), runs no self-test, and hands the page back to its own path, which clicks "Required Only" in the centre.</p></main>
 <div id="status">untouched</div>
 <div id="truste-consent-track"><div id="truste-consent-content">We use cookies to improve your experience and for analytics. <button id="truste-show-consent" onclick="openCentre()">Cookie Preferences</button> <button id="truste-consent-button">Accept Cookies</button></div></div>
+<script>
+// ?slow, as on ibm.com: Bouncer's own path has the banner in hand before autoconsent recognises it
+// (TrustArc's ids come late), and the mock model answers slowly, so the own path's run ends after
+// autoconsent's opt-out has.
+if (new URLSearchParams(location.search).has('slow')) {
+  const banner = document.getElementById('truste-consent-track');
+  const prefs = document.getElementById('truste-show-consent');
+  banner.removeAttribute('id');
+  prefs.removeAttribute('id');
+  document.getElementById('truste-consent-content').prepend('[mock:slow] ');
+  setTimeout(() => { banner.id = 'truste-consent-track'; prefs.id = 'truste-show-consent'; }, 300);
+}
+</script>
 </body></html>

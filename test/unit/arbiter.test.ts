@@ -142,6 +142,39 @@ describe("Arbiter", () => {
     expect(await reborn.owner(1)).toBe("bouncer");
   });
 
+  it("handBack gives autoconsent's page back for Bouncer to claim, once", async () => {
+    const { arb } = await setup();
+    await arb.cmpDetected(1, 0);
+    await arb.popupFound(1, 0);
+    expect(await arb.handBack(1, "doc-1")).toBe(true);
+    expect(await arb.owner(1)).toBe("none");
+    expect(await arb.handBack(1, "doc-1")).toBe(false);
+    expect(await arb.claimForBouncer(1, "doc-1")).toEqual({ granted: true });
+  });
+
+  it("after a handBack, autoconsent never takes the page again", async () => {
+    const { session, arb } = await setup();
+    await arb.popupFound(1, 0);
+    await arb.handBack(1, "doc-1");
+    const reborn = new Arbiter(session); // and it survives a restart
+    await reborn.cmpDetected(1, 0);
+    expect(await reborn.popupFound(1, 3)).toEqual({ sendOptOut: false, reason: "handed_back" });
+    expect(await reborn.owner(1)).toBe("none");
+    expect(await reborn.claimForBouncer(1, "doc-1")).toEqual({ granted: true });
+  });
+
+  it("handBack changes nothing unless autoconsent owns that page", async () => {
+    const { arb } = await setup();
+    expect(await arb.handBack(1, "doc-1")).toBe(false); // nobody owns it
+    await arb.claimForBouncer(1, "doc-1");
+    expect(await arb.handBack(1, "doc-1")).toBe(false); // Bouncer does
+    expect(await arb.owner(1)).toBe("bouncer");
+    const { arb: other } = await setup();
+    await other.popupFound(1, 0);
+    expect(await other.handBack(1, "doc-0")).toBe(false); // another page
+    expect(await other.owner(1)).toBe("autoconsent");
+  });
+
   it("tabs are independent and forget clears one", async () => {
     const { arb } = await setup();
     await arb.claimForBouncer(1, "doc-1");

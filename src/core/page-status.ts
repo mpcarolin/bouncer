@@ -62,13 +62,16 @@ export function initialState(settings: Settings, site: string, url: string): Pag
 /**
  * The decision a page shows, of the one it showed (`cur`) and one just logged or patched (`next`).
  * A patch of the shown entry replaces it. Otherwise a dismissed entry beats a non-dismissed one,
- * ties go to the latest, and `not_consent` never wins. autoconsent's `deferred` is never patched,
- * so any later entry ends it, a `not_consent` one with nothing to show. `undefined`: nothing to show.
+ * a `deferred` one never replaces a settled one (one not in flight), ties go to the latest, and
+ * `not_consent` never wins. A deferral says only that the other path has the page: it may come
+ * after that path has already failed. autoconsent's `deferred` is never patched, so any later entry
+ * ends it, a `not_consent` one with nothing to show. `undefined`: nothing to show.
  */
 export function chooseEntry(cur: PageEntry | undefined, next: PageEntry): PageEntry | undefined {
   if (cur && cur.id === next.id) return next.outcome === "not_consent" ? undefined : pick(next);
   if (next.outcome === "not_consent") return cur?.outcome === "deferred" ? undefined : cur;
   if (cur && dismissed(cur) && !dismissed(next)) return cur;
+  if (cur && next.outcome === "deferred" && !inFlight(cur)) return cur;
   return pick(next);
 }
 

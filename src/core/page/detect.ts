@@ -172,6 +172,32 @@ export function findCandidates(
   return [...found.values()];
 }
 
+/**
+ * Whether a click at the middle of the on-screen part of `el` would land in it: nothing (an
+ * overlay, a veil) covers it. An element entirely off screen counts as covered.
+ */
+export function onTop(el: Element): boolean {
+  const win = el.ownerDocument.defaultView;
+  if (!win) return false;
+  const r = el.getBoundingClientRect();
+  const left = Math.max(r.left, 0);
+  const right = Math.min(r.right, win.innerWidth);
+  const top = Math.max(r.top, 0);
+  const bottom = Math.min(r.bottom, win.innerHeight);
+  if (right <= left || bottom <= top) return false;
+  const x = (left + right) / 2;
+  const y = (top + bottom) / 2;
+  let hit = el.ownerDocument.elementFromPoint(x, y);
+  // Into open shadow roots, whose hosts are all the document sees.
+  while (hit?.shadowRoot) {
+    const inner = hit.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === hit) break;
+    hit = inner;
+  }
+  for (let n = hit; n; n = parentOf(n)) if (n === el) return true;
+  return false;
+}
+
 const realClock: Clock = {
   now: () => Date.now(),
   setTimeout: (fn, ms) => setTimeout(fn, ms) as unknown as number,
@@ -206,9 +232,10 @@ export interface WatcherOptions {
  */
 export class CandidateWatcher {
   private readonly observers: MutationObserver[] = [];
-  private readonly observed = new WeakSet<Node>();
-  private readonly seen = new WeakMap<Element, Set<string>>();
-  private readonly rejected = new WeakSet<Element>();
+  private observed = new WeakSet<Node>();
+  private seen = new WeakMap<Element, Set<string>>();
+  /** Each rejected element's texts that are never reported again (`reject`). */
+  private readonly rejected = new WeakMap<Element, Set<string>>();
   private lastPass = Number.NEGATIVE_INFINITY;
   private changedAt: number;
   private timer: number | null = null;
@@ -222,16 +249,38 @@ export class CandidateWatcher {
     private readonly opts: WatcherOptions = {},
   ) {
     this.changedAt = clock.now();
-    this.observe(doc);
-    this.stopTimer = clock.setTimeout(() => this.stop(), DETECT_WATCH_MS);
+    this.stopTimer = null;
+    this.begin();
+  }
+
+  private begin(): void {
+    this.changedAt = this.clock.now();
+    this.observe(this.doc);
+    this.stopTimer = this.clock.setTimeout(() => this.stop(), DETECT_WATCH_MS);
     // Not synchronous: `onCandidate` may call back into the watcher before the constructor returns.
     this.schedule();
+  }
+
+  /**
+   * Watches again, as a new watcher would, for DETECT_WATCH_MS: every candidate is reported
+   * afresh, except what was rejected, which is kept as before (a rejected element is reported
+   * again only under new text).
+   */
+  restart(): void {
+    this.stop();
+    this.stopped = false;
+    this.observed = new WeakSet();
+    this.seen = new WeakMap();
+    this.lastPass = Number.NEGATIVE_INFINITY;
+    this.begin();
   }
 
   /** Never report this element with this text again. */
   reject(c: Candidate): void {
     this.mark(c);
-    this.rejected.add(c.el);
+    let keys = this.rejected.get(c.el);
+    if (!keys) this.rejected.set(c.el, (keys = new Set()));
+    keys.add(c.key);
   }
 
   /** Report this element with this text again, on a pass after it shows: it was set aside unjudged. */
@@ -266,6 +315,7 @@ export class CandidateWatcher {
   }
 
   private mark(c: Candidate): boolean {
+    if (this.rejected.get(c.el)?.has(c.key)) return false;
     let keys = this.seen.get(c.el);
     if (!keys) this.seen.set(c.el, (keys = new Set()));
     if (keys.has(c.key)) return false;

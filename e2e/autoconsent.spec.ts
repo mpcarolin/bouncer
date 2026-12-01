@@ -3,6 +3,7 @@
 // the self-test. Bouncer's own path must stand down on the page autoconsent detected (§2b).
 import { RULE_BADGE } from "../src/core/badge.ts";
 import type { LogEntry } from "../src/core/log.ts";
+import type { Worker } from "@playwright/test";
 import { expect, siteOf, test } from "./fixtures.ts";
 
 /**
@@ -91,24 +92,68 @@ test("a CMP detected after Bouncer has its dialog in hand, while its model answe
   expect(own.map((e) => e.reason)).toEqual(["autoconsent_detected"]);
 });
 
-test("TrustArc-top with no reject button: its intermediate opt-out is failed at once, with no self-test, and put back", async ({
+/** The own path's entry on the site from after autoconsent handed the page back, once settled. */
+async function handedBackEntry(
+  readLog: () => Promise<LogEntry[]>,
+  site: string,
+): Promise<LogEntry> {
+  let entry: LogEntry | undefined;
+  await expect
+    .poll(
+      async () => {
+        entry = (await readLog()).find(
+          (e) => e.site === site && e.notes.includes("autoconsent:handed_back"),
+        );
+        return entry?.outcome ?? "none";
+      },
+      { message: `the own path's outcome on ${site} after the hand-back`, timeout: 15_000 },
+    )
+    .not.toMatch(/^(none|working)$/);
+  return entry as LogEntry;
+}
+
+/** The page record (what the popup shows) of the tab showing `url`. */
+async function pageRecord(serviceWorker: Worker, url: string) {
+  return serviceWorker.evaluate(async (u) => {
+    const tabId = (await chrome.tabs.query({})).find((t) => t.url === u)?.id;
+    const k = `page:${tabId}`;
+    return (await chrome.storage.session.get(k))[k] as {
+      state?: string;
+      entry?: { path: string; outcome: string; reason?: string };
+    };
+  }, url);
+}
+
+test("TrustArc-top with no reject button: its intermediate opt-out is failed at once, with no self-test, and the own path refuses in the centre it opened", async ({
   page,
   pageUrl,
   readLog,
+  serviceWorker,
 }) => {
   const site = siteOf("trustarc-intermediate");
-  await page.goto(pageUrl("trustarc-intermediate"));
+  const url = pageUrl("trustarc-intermediate");
+  await page.goto(url);
   const entry = await acOutcome(readLog, site);
   expect(entry).toMatchObject({
     rule: "TrustArc-top",
     outcome: "failed",
     reason: "opt_out_unfinished",
   });
-  // autoconsent opened the preference centre; nothing refused in it.
-  await expect(page.locator("#status")).toHaveText("centre: open");
-  // Its styles were removed: the banner and the centre it opened are on show again.
-  await expect(page.locator("#truste-consent-track")).toBeVisible();
-  await expect(page.locator(".truste_popframe")).toBeVisible();
+  // autoconsent opened the preference centre and handed the page back; Bouncer's own path
+  // clicked "Required Only" there, and the centre, its veil and the banner are gone.
+  expect(await handedBackEntry(readLog, site)).toMatchObject({
+    outcome: "dismissed",
+    clicked: [{ text: "Required Only", aiOnly: false }],
+  });
+  // Before it, the own path logged nothing, or deferrals with nothing clicked.
+  const before = (await readLog()).filter(
+    (e) => e.site === site && e.path !== "autoconsent" && e.outcome !== "dismissed",
+  );
+  for (const e of before) expect(e).toMatchObject({ path: "deferred", clicked: [] });
+  await expect(page.locator("#status")).toHaveText("consent: required only");
+  await expect(
+    page.locator(".truste_overlay, .truste_popframe, #truste-consent-track"),
+  ).toHaveCount(0);
   await expect(page.locator("style#autoconsent-css-rules, style#autoconsent-prehide")).toHaveCount(
     0,
   );
@@ -116,7 +161,38 @@ test("TrustArc-top with no reject button: its intermediate opt-out is failed at 
   expect(
     await page.evaluate(() => (window as { __selfTested?: boolean }).__selfTested),
   ).toBeUndefined();
-  await ownPathDeferred(readLog, site);
+  // The popup shows the own path's dismissal, which beats autoconsent's failure.
+  await expect
+    .poll(async () => (await pageRecord(serviceWorker, url))?.entry?.outcome)
+    .toBe("dismissed");
+  expect(await pageRecord(serviceWorker, url)).toMatchObject({ state: "handled" });
+});
+
+test("TrustArc-top's unfinished opt-out while Bouncer's slow model answers: the run ends deferred, then the own path refuses in the centre", async ({
+  page,
+  pageUrl,
+  readLog,
+  serviceWorker,
+}) => {
+  const site = siteOf("trustarc-slow");
+  const url = `${pageUrl("trustarc-intermediate", "trustarc-slow")}?slow`;
+  await page.goto(url);
+  const entry = await acOutcome(readLog, site);
+  expect(entry).toMatchObject({ outcome: "failed", reason: "opt_out_unfinished" });
+  expect(await handedBackEntry(readLog, site)).toMatchObject({
+    outcome: "dismissed",
+    clicked: [{ text: "Required Only", aiOnly: false }],
+  });
+  const own = (await readLog()).filter((e) => e.site === site && e.path !== "autoconsent");
+  expect(own.filter((e) => e.outcome === "deferred")).toMatchObject([
+    { path: "deferred", reason: "autoconsent_detected", clicked: [] },
+  ]);
+  await expect(page.locator(".truste_overlay")).toHaveCount(0);
+  // Never left showing "Working…": the deferral replaced nothing settled, and the dismissal won.
+  await expect
+    .poll(async () => (await pageRecord(serviceWorker, url))?.entry?.outcome)
+    .toBe("dismissed");
+  expect(await pageRecord(serviceWorker, url)).toMatchObject({ state: "handled" });
 });
 
 // Live, so skipped unless asked for (no browser starts): BOUNCER_LIVE=1 pnpm test:e2e --grep @live
@@ -143,5 +219,25 @@ test.describe("live sites", { tag: "@live" }, () => {
       outcome: "failed",
       reason: "opt_out_unfinished",
     });
+  });
+
+  // The same rule on an inline "newcm" banner, whose centre opens over a veil that takes every
+  // click: autoconsent hands the page back, and the own path clicks "Accept required" there.
+  test("ibm.com: TrustArc-top's unfinished opt-out is finished by the own path in the centre", async ({
+    page,
+    readLog,
+  }) => {
+    await page.goto("https://www.ibm.com/consulting/neudesic");
+    const entry = await acOutcome(readLog, "ibm.com");
+    expect(entry).toMatchObject({
+      rule: "TrustArc-top",
+      outcome: "failed",
+      reason: "opt_out_unfinished",
+    });
+    expect(await handedBackEntry(readLog, "ibm.com")).toMatchObject({
+      outcome: "dismissed",
+      clicked: [{ text: "Accept required" }],
+    });
+    await expect(page.locator(".truste_overlay")).toBeHidden();
   });
 });

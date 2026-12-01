@@ -334,6 +334,30 @@ describe("chooseEntry", () => {
     expect(chooseEntry(shown("a", "deferred"), next("b", "failed"))?.id).toBe("b");
   });
 
+  it("never lets a deferral replace a settled entry", () => {
+    for (const outcome of ["failed", "unsure", "no_option"] as const) {
+      expect(chooseEntry(shown("a", outcome), next("b", "deferred"))?.id).toBe("a");
+    }
+  });
+
+  it("shows autoconsent's failure, not the own path's later deferral, as handled", async () => {
+    const { app, top, popup } = started();
+    await top.send({ type: "hello" });
+    await app.pages.decided(7, "top-1", {
+      ...shown("ac-1", "failed"),
+      path: "autoconsent",
+      reason: "opt_out_unfinished",
+    });
+    await top.send({
+      type: "log",
+      entry: entry("deferred", { path: "deferred", reason: "autoconsent_detected" }),
+    });
+    expect(await popup.pageStatus(7)).toMatchObject({
+      state: "handled",
+      entry: { id: "ac-1", outcome: "failed", reason: "opt_out_unfinished" },
+    });
+  });
+
   it("follows a patch of the shown entry, even away from dismissed", () => {
     expect(chooseEntry(shown("a", "dismissed"), next("a", "failed"))?.outcome).toBe("failed");
   });

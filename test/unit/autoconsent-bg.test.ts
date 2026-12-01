@@ -641,6 +641,74 @@ describe("the order autoconsent finishes in", () => {
     expect((await w.entry()).reason).toBe("opt_out_unfinished");
   });
 
+  it("an unfinished top-frame opt-out hands the page back to Bouncer's own path", async () => {
+    const w = new World();
+    await w.open();
+    await w.from(w.top, cmpDetected("TrustArc-top"));
+    await w.from(w.top, popupFound("TrustArc-top"));
+    await w.from(w.top, optOutResult(true, true));
+    await w.from(w.top, report("optOutSucceeded", ["TrustArc-top"]));
+    expect(w.top.inbox.at(-1)).toEqual({ type: "acOutcome", outcome: "failed", handedBack: true });
+    expect(await w.arb.owner(TAB)).toBe("none");
+    expect(await w.arb.claimForBouncer(TAB, "top-1")).toEqual({ granted: true });
+    // autoconsent's entry stays its own: the own path's result is logged apart.
+    expect(await w.entry()).toMatchObject({ outcome: "failed", reason: "opt_out_unfinished" });
+  });
+
+  it("hands the page back with keep_hidden too: the own path needs to see what is open", async () => {
+    const w = new World();
+    await w.setSettings({ onFailed: "keep_hidden" });
+    await w.open();
+    await w.from(w.top, popupFound("TrustArc-top"));
+    await w.from(w.top, optOutResult(true, true));
+    await w.from(w.top, report("optOutSucceeded", ["TrustArc-top"]));
+    expect(w.top.inbox.at(-1)).toEqual({ type: "acOutcome", outcome: "failed", handedBack: true });
+    expect(count(w.top, "restoreAcStyles")).toBe(0);
+    expect(await w.arb.owner(TAB)).toBe("none");
+  });
+
+  it("a popupFound after the hand-back sends no opt-out, and notes why", async () => {
+    const w = new World();
+    await w.open();
+    await w.from(w.top, popupFound("TrustArc-top"));
+    await w.from(w.top, optOutResult(true, true));
+    await w.from(w.top, report("optOutSucceeded", ["TrustArc-top"]));
+    await w.from(w.cmp, popupFound("onetrust"));
+    expect(w.cmp.inbox).toEqual([]);
+    const rest = (await w.log.list()).filter((e) => e.rule === "onetrust");
+    expect(rest).toMatchObject([{ outcome: "deferred", notes: ["popupFound after hand-back"] }]);
+    expect(await w.arb.owner(TAB)).toBe("none");
+  });
+
+  it("after the hand-back, a top-frame cmpDetected doesn't stand the own path down again", async () => {
+    const w = new World();
+    await w.open();
+    await w.from(w.top, cmpDetected("TrustArc-top"));
+    await w.from(w.top, popupFound("TrustArc-top"));
+    await w.from(w.top, optOutResult(true, true));
+    await w.from(w.top, report("optOutSucceeded", ["TrustArc-top"]));
+    await w.from(w.top, cmpDetected("TrustArc-newcm"));
+    expect(count(w.top, "acDetected")).toBe(1);
+    expect(await w.arb.owner(TAB)).toBe("none");
+  });
+
+  it("other failures, and an unfinished opt-out in a child frame, keep the page autoconsent's", async () => {
+    const w = new World();
+    await w.open();
+    await w.from(w.top, popupFound());
+    await w.from(w.top, optOutResult(false));
+    expect(w.top.inbox.at(-1)).toEqual({ type: "acOutcome", outcome: "failed" });
+    expect(await w.arb.owner(TAB)).toBe("autoconsent");
+
+    const c = new World();
+    await c.open();
+    await c.from(c.cmp, popupFound("TrustArc-top"));
+    await c.from(c.cmp, optOutResult(true, true));
+    await c.from(c.cmp, report("optOutSucceeded", ["TrustArc-top"]));
+    expect(c.top.inbox.at(-1)).toEqual({ type: "acOutcome", outcome: "failed" });
+    expect(await c.arb.owner(TAB)).toBe("autoconsent");
+  });
+
   it("a success that never says done is failed at the opt-out's deadline; a late done is dismissed_late", async () => {
     const w = new World();
     await w.open();

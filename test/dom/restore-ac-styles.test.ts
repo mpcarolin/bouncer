@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "vitest";
-import { removeAcStyles } from "../../src/core/page/ac-styles.ts";
+import { removeAcStyles, takeAcStyles } from "../../src/core/page/ac-styles.ts";
 import { mount, unmountAll } from "../helpers/mount.ts";
 
 const added: Element[] = [];
@@ -47,4 +47,30 @@ test("removeAcStyles does nothing when autoconsent has added neither, and can ru
   removeAcStyles(document);
   expect(document.querySelector("#autoconsent-css-rules")).toBeNull();
   expect(sites.isConnected).toBe(true);
+});
+
+test("takeAcStyles removes them, and puts the same ones back where they were, once", () => {
+  const before = style("site-before", "body { margin: 0; }");
+  const prehide = style("autoconsent-prehide", "#x { opacity: 0 !important; }");
+  const after = style("site-after", "body { padding: 0; }");
+  const rules = style("autoconsent-css-rules", "#x { display: none !important; }");
+  const putBack = takeAcStyles(document);
+  expect(document.querySelector("#autoconsent-prehide, #autoconsent-css-rules")).toBeNull();
+  putBack();
+  putBack();
+  expect([...document.head.querySelectorAll("style")].filter((s) => added.includes(s))).toEqual([
+    before,
+    prehide,
+    after,
+    rules,
+  ]);
+});
+
+test("takeAcStyles' put-back leaves out one autoconsent has made again meanwhile", () => {
+  style("autoconsent-css-rules", "#x { display: none !important; }");
+  const putBack = takeAcStyles(document);
+  const again = style("autoconsent-css-rules", "#y { display: none !important; }");
+  putBack();
+  expect(document.querySelectorAll("#autoconsent-css-rules")).toHaveLength(1);
+  expect(again.isConnected).toBe(true);
 });

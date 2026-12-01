@@ -42,6 +42,7 @@ Button labels are verbatim: they come from the DOM or the accessibility snapshot
 | https://www.ieee.org | Osano | osano | "Manage Preferences", "Close this consent banner" | no | The same Osano layout appears on osano.com. |
 | https://www.twilio.com | TrustArc | TrustArc-top | "OK, got it", "Adjust preferences" | no | |
 | https://redis.io | TrustArc | TrustArc-top | "Accept", "More Info", "Close cookie consent" | no | |
+| https://www.ibm.com/consulting/neudesic | TrustArc (inline "newcm" banner `#truste-consent-track`; the preference centre is inline divs, not an iframe) | TrustArc-top | "Accept All", "More options"; in the centre: "Accept required", "Accept custom settings" | no (only "Accept required" inside the centre) | Added 2026-11-24. TrustArc-top's opt-out opens the centre and ends `opt_out_unfinished`. Restoring its styles left a full-viewport `.truste_overlay` blocking every click, and the popup stuck on "Working…" with a slow model. |
 | https://www.northwestern.edu | CookieYes | cookieyes | "Adjust or Reject Cookies", "Accept All" | no direct reject | Reject sits behind "Adjust or Reject". |
 | https://www.usc.edu | CookieYes (notice style) | cookieyes | "OK" | no | Notice only. |
 | https://termly.io | Termly | Termly | "Preferences", "Accept" | no | |

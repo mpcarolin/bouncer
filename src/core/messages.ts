@@ -34,7 +34,11 @@ export type ToContent =
   | { type: "acDetectionEnded" }
   /** A top-frame look of autoconsent's ended recognising nothing; `startedAt` is when it began. */
   | { type: "acLooked"; startedAt: number }
-  | { type: "acOutcome"; outcome: Outcome }
+  /**
+   * autoconsent's outcome. `handedBack`: its opt-out was left unfinished, and the page is Bouncer's
+   * own path's again (§2b).
+   */
+  | { type: "acOutcome"; outcome: Outcome; handedBack?: true }
   | { type: "restoreAcStyles" };
 
 // autoconsent's protocol, as @duckduckgo/autoconsent 16.59 defines it (dist/types/messages.d.ts

@@ -12,6 +12,7 @@ import {
   cleanup,
   fastClock,
   HIDDEN,
+  type Harness,
   noClaimCap,
   prehide,
   prehideAtClaimWait,
@@ -727,5 +728,194 @@ describe("OwnPath: the claim wait ends at autoconsent's look (§2b)", () => {
     const e = await h.path.done;
     expect(e).toMatchObject({ outcome: "deferred", reason: "autoconsent_detected" });
     expect(h.clicks).toEqual([]);
+  });
+});
+
+describe("OwnPath: autoconsent hands back an unfinished opt-out (§2b)", () => {
+  /** autoconsent's TrustArc-top: its prehide, then the hiding its intermediate opt-out adds. */
+  function acHides(): void {
+    const style = document.createElement("style");
+    style.id = "autoconsent-css-rules";
+    style.textContent =
+      ".truste_popframe, .truste_overlay, #truste-consent-track { display: none !important; }";
+    document.head.append(style);
+  }
+
+  async function handBack(h: Harness): Promise<void> {
+    await h.app.arbiter.handBack(1, "doc-1");
+    await h.bg.sendToFrame(1, 0, { type: "acOutcome", outcome: "failed", handedBack: true });
+  }
+
+  const autoconsentOwns = ({ app }: { app: Harness["app"] }) =>
+    app.arbiter.popupFound(1, 0, "doc-1");
+
+  test("having stood down, it takes the page back and refuses in the open centre, not the banner under it", async () => {
+    mountPage("trustarc-centre");
+    acHides();
+    const h = await start({ before: autoconsentOwns });
+    await h.bg.sendToFrame(1, 0, { type: "acDetected" });
+    await sleep(100);
+    expect(await h.entries()).toEqual([]);
+
+    await handBack(h);
+    const e = await h.path.done;
+    expect(e).toMatchObject({
+      outcome: "dismissed",
+      clicked: [{ text: "Accept required", aiOnly: false }],
+    });
+    expect(e.notes).toContain("autoconsent:handed_back");
+    expect(window.__clicked).toBe("required");
+    expect(document.querySelector(".truste_overlay")).toBeNull();
+    expect(document.querySelector("style#autoconsent-css-rules")).toBeNull();
+    expect(await h.app.arbiter.owner(1)).toBe("bouncer");
+  });
+
+  test("a banner under the veil waits for the centre, still loading at the hand-back", async () => {
+    mountPage("trustarc-centre");
+    byId("pop-frame1").style.display = "none"; // as on ibm.com: the veil first, its centre after
+    const h = await start({ before: autoconsentOwns });
+    await h.bg.sendToFrame(1, 0, { type: "acDetected" });
+    await handBack(h);
+    await sleep(300);
+    expect(await h.entries()).toEqual([]);
+    byId("pop-frame1").style.display = "";
+    const e = await h.path.done;
+    expect(e).toMatchObject({ outcome: "dismissed", clicked: [{ text: "Accept required" }] });
+    expect(window.__clicked).toBe("required");
+  });
+
+  test("a centre still rendering at the hand-back is judged once it has settled", async () => {
+    mountPage("trustarc-centre");
+    acHides();
+    // As on ibm.com: the centre shows its toggles before its buttons.
+    const buttons = [...byId("pop-frame1").querySelectorAll("button")];
+    for (const b of buttons) b.remove();
+    const toggle = document.createElement("button");
+    toggle.setAttribute("role", "switch");
+    toggle.textContent = "Functional Cookies";
+    byId("pop-frame1").append(toggle);
+    const h = await start({ before: autoconsentOwns });
+    await h.bg.sendToFrame(1, 0, { type: "acDetected" });
+    await handBack(h);
+    await sleep(30);
+    byId("pop-frame1").append(...buttons);
+    const e = await h.path.done;
+    expect(e).toMatchObject({ outcome: "dismissed", clicked: [{ text: "Accept required" }] });
+  });
+
+  test("a run in flight still ends deferred; the page is then looked at afresh", async () => {
+    mountPage("trustarc-centre");
+    byId("pop-frame1").style.display = "none"; // only the banner, until autoconsent opens the centre
+    byId("pop-div1").style.display = "none";
+    const provider = new Counting();
+    let h: Harness | undefined;
+    provider.onCall = (op) => {
+      if (op !== "isConsentDialog" || provider.calls.length > 1 || !h) return;
+      const x = h;
+      void (async () => {
+        await x.bg.sendToFrame(1, 0, { type: "acDetected" });
+        byId("pop-frame1").style.display = "";
+        byId("pop-div1").style.display = "";
+        await handBack(x);
+      })();
+    };
+    h = await start({ provider, before: autoconsentOwns });
+    await until(
+      async () => (await h.entries()).filter((e) => e.outcome !== "working").length === 2,
+    );
+    const [first, second] = await h.entries();
+    expect(first).toMatchObject({
+      outcome: "deferred",
+      reason: "autoconsent_detected",
+      clicked: [],
+    });
+    expect(second).toMatchObject({
+      outcome: "dismissed",
+      clicked: [{ text: "Accept required", aiOnly: false }],
+    });
+    expect(document.querySelector(".truste_overlay")).toBeNull();
+  });
+
+  test("if its own refusal fails too, onFailed applies as to any of its failures", async () => {
+    mountPage("trustarc-centre");
+    acHides();
+    (window as unknown as { centreStuck: boolean }).centreStuck = true;
+    const h = await start({ before: autoconsentOwns });
+    await h.bg.sendToFrame(1, 0, { type: "acDetected" });
+    await handBack(h);
+    const e = await h.path.done;
+    expect(e).toMatchObject({ outcome: "failed", clicked: [{ text: "Accept required" }] });
+    expect(e.notes).toContain("restored");
+    expect(byId("pop-frame1").hasAttribute(HIDDEN)).toBe(false);
+  });
+
+  test("with keep_hidden, its failed refusal puts autoconsent's hiding back: the veil is hidden again", async () => {
+    mountPage("trustarc-centre");
+    acHides();
+    (window as unknown as { centreStuck: boolean }).centreStuck = true;
+    const h = await start({ before: autoconsentOwns, settings: { onFailed: "keep_hidden" } });
+    await h.bg.sendToFrame(1, 0, { type: "acDetected" });
+    await handBack(h);
+    const e = await h.path.done;
+    expect(e).toMatchObject({ outcome: "failed", clicked: [{ text: "Accept required" }] });
+    expect(document.querySelector("style#autoconsent-css-rules")).not.toBeNull();
+    expect(getComputedStyle(byId("pop-div1")).display).toBe("none");
+    expect(getComputedStyle(byId("truste-consent-track")).display).toBe("none");
+  });
+
+  test("with keep_hidden, no decision by the end of its watch puts autoconsent's hiding back", async () => {
+    mountPage("trustarc-centre");
+    byId("pop-frame1").remove(); // the veil, and nothing on top of it to act in
+    acHides();
+    const h = await start({ before: autoconsentOwns, settings: { onFailed: "keep_hidden" } });
+    await h.bg.sendToFrame(1, 0, { type: "acDetected" });
+    await handBack(h);
+    await sleep(100);
+    expect(document.querySelector("style#autoconsent-css-rules")).toBeNull(); // looking
+    await until(() => document.querySelector("style#autoconsent-css-rules") !== null, 5000);
+    expect(getComputedStyle(byId("pop-div1")).display).toBe("none");
+    expect(await h.entries()).toEqual([]);
+  });
+
+  test("a candidate judged not_consent before the hand-back is not judged or logged again", async () => {
+    // Before the centre in the document, so a new look would reach it first.
+    mount(
+      '<div id="chat" style="position:fixed;right:0;top:0;width:200px;z-index:10002;background:#eee">' +
+        "Chat with us about your privacy <button>Start chat</button></div>",
+    );
+    mountPage("trustarc-centre");
+    acHides();
+    const provider = new Counting();
+    const h = await start({ provider, before: autoconsentOwns });
+    await until(async () => (await h.entries()).some((e) => e.outcome === "not_consent"));
+    await h.bg.sendToFrame(1, 0, { type: "acDetected" });
+    await handBack(h);
+    const e = await h.path.done;
+    expect(e).toMatchObject({ outcome: "dismissed", clicked: [{ text: "Accept required" }] });
+    await sleep(300);
+    const entries = await h.entries();
+    expect(entries.filter((x) => x.outcome === "not_consent")).toHaveLength(1);
+    expect(provider.calls.filter((op) => op === "isConsentDialog")).toHaveLength(2);
+  });
+
+  test("an acDetected after the hand-back doesn't stand it down again", async () => {
+    mountPage("trustarc-centre");
+    acHides();
+    const h = await start({ before: autoconsentOwns });
+    await h.bg.sendToFrame(1, 0, { type: "acDetected" });
+    await handBack(h);
+    await h.bg.sendToFrame(1, 0, { type: "acDetected" });
+    const e = await h.path.done;
+    expect(e).toMatchObject({ outcome: "dismissed", clicked: [{ text: "Accept required" }] });
+  });
+
+  test("a hand-back after it claimed the page, or without autoconsent's detection, changes nothing", async () => {
+    mountPage("custom-reject");
+    const h = await start();
+    const e = await h.path.done;
+    expect(e.outcome).toBe("dismissed");
+    await h.bg.sendToFrame(1, 0, { type: "acOutcome", outcome: "failed", handedBack: true });
+    await sleep(200);
+    expect(await h.entries()).toHaveLength(1);
   });
 });

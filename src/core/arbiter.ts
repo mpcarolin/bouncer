@@ -7,6 +7,8 @@ interface ArbState {
   documentId: string | null;
   owner: Owner;
   topCmp: boolean;
+  /** autoconsent gave the page back (`handBack`): it never takes it again. */
+  handedBack?: true;
 }
 
 const key = (tabId: number) => `arb:${tabId}`;
@@ -73,15 +75,18 @@ export class Arbiter {
   /**
    * A top-frame detection gives the page to autoconsent. A child-frame one changes nothing, and
    * so does one for a page (`documentId`, the top document) other than the one on record.
+   * Resolves false only on a page autoconsent handed back, which it never has again (§2b).
    */
-  cmpDetected(tabId: number, frameId: number, documentId?: string): Promise<void> {
-    if (frameId !== 0) return Promise.resolve();
+  cmpDetected(tabId: number, frameId: number, documentId?: string): Promise<boolean> {
+    if (frameId !== 0) return Promise.resolve(true);
     return this.serial(tabId, async () => {
       const s = await this.load(tabId);
-      if (otherPage(s, documentId)) return;
+      if (otherPage(s, documentId)) return true;
+      if (s.handedBack) return false;
       s.topCmp = true;
       if (s.owner === "none") s.owner = "autoconsent";
       await this.kv.set(key(tabId), s);
+      return true;
     });
   }
 
@@ -109,22 +114,40 @@ export class Arbiter {
 
   /**
    * From any frame. Claims for autoconsent if nobody owns the page yet. For a page (`documentId`,
-   * the top document) other than the one on record it changes nothing and refuses as `stale`.
+   * the top document) other than the one on record it changes nothing and refuses as `stale`; on
+   * a page autoconsent handed back, it refuses as `handed_back`.
    */
   popupFound(
     tabId: number,
     _frameId: number,
     documentId?: string,
-  ): Promise<{ sendOptOut: boolean; reason?: "stale" }> {
+  ): Promise<{ sendOptOut: boolean; reason?: "stale" | "handed_back" }> {
     return this.serial(tabId, async () => {
       const s = await this.load(tabId);
       if (otherPage(s, documentId)) return { sendOptOut: false, reason: "stale" as const };
+      if (s.handedBack) return { sendOptOut: false, reason: "handed_back" as const };
       if (s.owner === "bouncer") return { sendOptOut: false };
       if (s.owner === "none") {
         s.owner = "autoconsent";
         await this.kv.set(key(tabId), s);
       }
       return { sendOptOut: true };
+    });
+  }
+
+  /**
+   * autoconsent's opt-out on the page (`documentId`, the top document) ended unfinished: the page
+   * is nobody's again, for Bouncer's own path to claim, and autoconsent never takes it back (§2b).
+   * Resolves true if autoconsent owned that page and now doesn't.
+   */
+  handBack(tabId: number, documentId: string | undefined): Promise<boolean> {
+    return this.serial(tabId, async () => {
+      const s = await this.load(tabId);
+      if (otherPage(s, documentId) || s.owner !== "autoconsent") return false;
+      s.owner = "none";
+      s.handedBack = true;
+      await this.kv.set(key(tabId), s);
+      return true;
     });
   }
 

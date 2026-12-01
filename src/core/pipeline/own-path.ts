@@ -5,7 +5,7 @@
 // deterministic refusal. One terminal decision per page.
 import type { AiProvider, AiResult, AiStatus } from "../ai.ts";
 import { type ChooseOpts, choose, type Corroboration, decide, MODEL_REASONS } from "../choose.ts";
-import { CLAIM_WAIT_MS } from "../config.ts";
+import { CLAIM_WAIT_MS, DETECT_WATCH_MS, HANDBACK_SETTLE_MS } from "../config.ts";
 import { idsLeftToAi, labelDeterministic, mergeAiLabels } from "../label.ts";
 import {
   isLearnedRule,
@@ -17,8 +17,9 @@ import {
 import type { LogEntry } from "../log.ts";
 import type { ReplyOf, ToBackground, ToContent } from "../messages.ts";
 import { type ClickResult, captureFocus, NavigationWatch, safeClick } from "../page/click.ts";
+import { takeAcStyles } from "../page/ac-styles.ts";
 import { clickability } from "../page/clickable.ts";
-import { type Candidate, CandidateWatcher } from "../page/detect.ts";
+import { type Candidate, CandidateWatcher, onTop } from "../page/detect.ts";
 import { isVisible } from "../page/dom.ts";
 import { Hider } from "../page/hide.ts";
 import { ScrollTracker } from "../page/scroll.ts";
@@ -179,9 +180,10 @@ function absentTarget(
  */
 export class OwnPath {
   /**
-   * The page's terminal decision, as logged. It never settles on a page without one: no
+   * The page's first terminal decision, as logged. It never settles on a page without one: no
    * candidate, only `not_consent` or `model_unavailable` ones, or autoconsent claimed the page
-   * before Bouncer had a candidate in hand.
+   * before Bouncer had a candidate in hand. A `deferred` one may be followed by a decision of the
+   * own path's, logged too, if autoconsent hands the page back (`handBack`).
    */
   readonly done: Promise<LogEntry>;
   private resolveDone!: (e: LogEntry) => void;
@@ -211,6 +213,20 @@ export class OwnPath {
   private acUnlockTried = false;
   /** The page's one `model_unavailable` entry has been logged. */
   private unavailableLogged = false;
+  /** A terminal decision of the own path's own, not a deferral, was reached. */
+  private ownDecision = false;
+  /**
+   * autoconsent handed the page back (`handBack`): `pending` until the own path looks at it
+   * afresh, once the run in hand (which ends `deferred`) is over; `resumed` from then on.
+   */
+  private handedBack: "no" | "pending" | "resumed" = "no";
+  /**
+   * With `onFailed: keep_hidden`, what hides autoconsent's styles again after a hand-back
+   * (`keepAcHidden`), until the own path dismisses the banner.
+   */
+  private acRehide: (() => void) | undefined;
+  /** The watch begun at the hand-back has ended (DETECT_WATCH_MS). */
+  private handBackWatchOver = false;
   /** The site's learned rule, until it is discarded (§2h). */
   private rule: LearnedRule | undefined;
 
@@ -230,8 +246,13 @@ export class OwnPath {
     this.started = true;
     this.refreshScroll();
     this.d.platform.onMessage((m) => this.onNotice(m));
-    // A notice held back since document_start may already have stood Bouncer down.
-    if (this.finished) return;
+    // A notice held back since document_start may already have stood Bouncer down, or (handed
+    // the page back) started watching.
+    if (this.finished || this.watcher) return;
+    this.watch();
+  }
+
+  private watch(): void {
     this.watcher = new CandidateWatcher(
       this.d.doc,
       (c, since) => this.enqueue(c, since),
@@ -256,7 +277,8 @@ export class OwnPath {
       switch (m.type) {
         case "acDetected":
           this.scroll.freeze();
-          if (this.claimed || this.acDetected) return;
+          // After a hand-back the page is the own path's, whatever autoconsent detects next.
+          if (this.claimed || this.acDetected || this.handedBack !== "no") return;
           this.acDetected = true;
           this.queue.clear();
           this.wake();
@@ -276,6 +298,7 @@ export class OwnPath {
           if (!this.claimed) this.scroll.markAction();
           return;
         case "acOutcome":
+          if (m.handedBack) this.handBack();
           // Re-sent after a worker restart, or once per frame of a multi-frame CMP: the first
           // dismissed one acts. A `failed` can still be followed by `dismissed_late`.
           if (this.claimed || this.acUnlockTried || !DISMISSED.has(m.outcome)) return;
@@ -287,6 +310,52 @@ export class OwnPath {
       }
     } catch (e) {
       console.error("Bouncer: notice handler failed", e);
+    }
+  }
+
+  /**
+   * autoconsent's opt-out was left unfinished, and the arbiter gave the page back (§2b). Unless
+   * the own path already decided it (or claimed it), it looks at the page afresh: what
+   * autoconsent's rule opened, a preference centre, is likely what is left to refuse in. A run in
+   * hand ends `deferred` first: autoconsent had the page when it was judged.
+   */
+  private handBack(): void {
+    if (this.handedBack !== "no") return;
+    this.handedBack = "pending";
+    if (!this.busy) this.resume();
+  }
+
+  private resume(): void {
+    if (this.handedBack !== "pending") return;
+    this.handedBack = "resumed";
+    if (this.claimed || this.ownDecision || this.stopped) return;
+    // What autoconsent hid is shown again: the own path must see the UI it acts in. With
+    // `keep_hidden`, it is hidden again unless the own path dismisses the banner (`keepAcHidden`).
+    const rehide = takeAcStyles(this.d.doc);
+    if (this.d.settings.onFailed === "keep_hidden") {
+      this.acRehide = rehide;
+      this.clock.setTimeout(() => {
+        this.handBackWatchOver = true;
+        if (!this.busy && !this.ownDecision) this.keepAcHidden();
+      }, DETECT_WATCH_MS);
+    }
+    this.acDetected = false;
+    this.acEnded = true; // autoconsent is done with this page: no claim wait
+    this.finished = false;
+    this.queue.clear();
+    // The same watcher, so what was judged not to be a banner before stays judged.
+    if (this.watcher) this.watcher.restart();
+    else if (this.started) this.watch();
+  }
+
+  /** `keep_hidden` after a hand-back with no dismissal: autoconsent's hiding goes back, once. */
+  private keepAcHidden(): void {
+    const rehide = this.acRehide;
+    this.acRehide = undefined;
+    try {
+      rehide?.();
+    } catch (e) {
+      console.error("Bouncer: could not put autoconsent's hiding back", e);
     }
   }
 
@@ -354,6 +423,7 @@ export class OwnPath {
     } finally {
       this.busy = false;
     }
+    if (this.handedBack === "pending") this.resume();
   }
 
   private async handle(c: Candidate, found: number, since: number): Promise<void> {
@@ -362,6 +432,7 @@ export class OwnPath {
       if (c.el.isConnected && autoconsentHides(c.el)) this.setAside(c, found);
       return;
     }
+    if (this.handedBack === "resumed" && !(await this.settledOnTop(c))) return;
     const url = this.d.win.location.href;
     const r: Run = {
       c,
@@ -383,6 +454,7 @@ export class OwnPath {
     // `t.found` is when this run found it; the note says when it was first found, before.
     const first = this.asideSince.get(c.el);
     if (first !== undefined) r.entry.notes.push(`set_aside:autoconsent_prehide:${first}`);
+    if (this.handedBack === "resumed") r.entry.notes.push("autoconsent:handed_back");
     let end: Ending;
     try {
       end = await this.run(r);
@@ -395,6 +467,22 @@ export class OwnPath {
       return;
     }
     await this.finish(r, end);
+  }
+
+  /**
+   * After a hand-back, the CMP's own UI (a preference centre over a veil) may be open over its
+   * banner, and may still be rendering. A candidate is judged only once nothing covers it and it
+   * has stayed as reported for HANDBACK_SETTLE_MS. One covered is reported again by a later pass;
+   * one that changed meanwhile already has its newer report queued.
+   */
+  private async settledOnTop(c: Candidate): Promise<boolean> {
+    if (onTop(c.el)) {
+      await new Promise<void>((resolve) => this.clock.setTimeout(resolve, HANDBACK_SETTLE_MS));
+      if (this.finished || this.queue.has(c.el)) return false;
+      if (c.el.isConnected && isVisible(c.el) && onTop(c.el)) return true;
+    }
+    this.watcher?.retry(c);
+    return false;
   }
 
   private async run(r: Run): Promise<Ending> {
@@ -741,6 +829,8 @@ export class OwnPath {
     if (end.reason !== undefined) r.entry.reason = end.reason;
     if (outcome === "deferred") r.entry.path = "deferred";
     const terminal = isTerminal(outcome);
+    // A hand-back that ends without a dismissal leaves the page as `keep_hidden` always has.
+    if (!DISMISSED.has(outcome) && (terminal || this.handBackWatchOver)) this.keepAcHidden();
     if (outcome === "not_consent") {
       this.watcher?.reject(r.c);
       this.notConsent.push(r.c);
@@ -749,6 +839,7 @@ export class OwnPath {
       // an unlock. It is only remembered so that it isn't handled again on every mutation.
       this.watcher?.reject(r.c);
     } else {
+      if (outcome !== "deferred") this.ownDecision = true;
       this.standDown();
     }
     // autoconsent took the page while this candidate was being handled.

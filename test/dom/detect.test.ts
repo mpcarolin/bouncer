@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DETECT_THROTTLE_MS, DETECT_WATCH_MS } from "../../src/core/config.ts";
-import { CandidateWatcher, type Candidate, findCandidates } from "../../src/core/page/detect.ts";
+import {
+  CandidateWatcher,
+  type Candidate,
+  findCandidates,
+  onTop,
+} from "../../src/core/page/detect.ts";
 import type { Clock } from "../../src/core/types.ts";
 import { mount, unmountAll } from "../helpers/mount.ts";
 
@@ -199,6 +204,32 @@ describe("findCandidates", () => {
   });
 });
 
+describe("onTop", () => {
+  const centre = "position:fixed;inset:10% 20%;background:#fff;z-index:10001;";
+  const veil = "position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:10000;";
+
+  it("is false for a banner under a veil, true for the centre over it and for what it holds", () => {
+    mount(
+      `${cookieBar()}<div style="${veil}"></div>` +
+        `<div id="centre" style="${centre}"><p>Cookie preferences</p><button>Accept required</button></div>`,
+    );
+    expect(onTop(document.getElementById("bar") as Element)).toBe(false);
+    expect(onTop(document.getElementById("centre") as Element)).toBe(true);
+  });
+
+  it("is false for what is off screen", () => {
+    mount(`<div id="off" style="${BAR}bottom:-500px">We use cookies <button>OK</button></div>`);
+    expect(onTop(document.getElementById("off") as Element)).toBe(false);
+  });
+
+  it("sees into an open shadow root", () => {
+    const host = mount('<div id="host"></div>').querySelector("#host") as Element;
+    const root = host.attachShadow({ mode: "open" });
+    root.innerHTML = `<div id="inner" style="${BAR}">Cookies <button>OK</button></div>`;
+    expect(onTop(root.getElementById("inner") as Element)).toBe(true);
+  });
+});
+
 describe("CandidateWatcher", () => {
   it("reports an announcement bar and then a cookie banner added later, in order", async () => {
     mount(`<div id="ann" style="${BAR}">Privacy week sale <button>Shop</button></div>`);
@@ -227,6 +258,27 @@ describe("CandidateWatcher", () => {
     await new Promise((r) => setTimeout(r, 2 * DETECT_THROTTLE_MS));
     w.stop();
     expect(seen).toHaveLength(2);
+  });
+
+  it("restart watches again: what it reported is reported again, what it rejected is not", async () => {
+    mount(cookieBar());
+    mount(`<div id="two" style="${BAR}bottom:80px">Consent needed <button>OK</button></div>`);
+    const seen: string[] = [];
+    const w = new CandidateWatcher(document, (c) => {
+      seen.push(c.el.id);
+      if (c.el.id === "two") w.reject(c);
+    });
+    await new Promise((r) => setTimeout(r, 2 * DETECT_THROTTLE_MS));
+    w.stop();
+    expect(seen).toEqual(["bar", "two"]);
+    w.restart();
+    await new Promise((r) => setTimeout(r, 2 * DETECT_THROTTLE_MS));
+    expect(seen).toEqual(["bar", "two", "bar"]);
+    // As before the restart, a rejected candidate whose text changed is news.
+    document.querySelector("#two")?.append(" Now with cookies.");
+    await new Promise((r) => setTimeout(r, 2 * DETECT_THROTTLE_MS));
+    w.stop();
+    expect(seen).toEqual(["bar", "two", "bar", "two"]);
   });
 
   it("keeps watching after a candidate was rejected", async () => {

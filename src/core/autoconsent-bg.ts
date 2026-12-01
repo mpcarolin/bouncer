@@ -87,7 +87,10 @@ interface FrameState {
   documentId: string;
   /** autoconsent opts out at most once per document. */
   optOut?: OptOut;
-  /** The arbiter refused this document's opt-out (Bouncer owns the page); logged once. */
+  /**
+   * The arbiter refused this document's opt-out (Bouncer owns the page, or autoconsent handed it
+   * back); logged once.
+   */
   refused?: true;
 }
 
@@ -298,8 +301,10 @@ export class AutoconsentHost {
     switch (msg.type) {
       case "cmpDetected":
         if (from.frameId !== 0) return; // a child frame's CMP doesn't stop Bouncer's top-frame path
-        await this.arb.cmpDetected(s.tabId, 0, frame.documentId);
-        this.toFrame(s, 0, { type: "acDetected" });
+        // After a hand-back the page is the own path's: it is not stood down again.
+        if (await this.arb.cmpDetected(s.tabId, 0, frame.documentId)) {
+          this.toFrame(s, 0, { type: "acDetected" });
+        }
         return;
       case "popupFound":
         return this.popupFound(msg.cmp, from, s, frame);
@@ -469,13 +474,12 @@ export class AutoconsentHost {
     if (reason === "stale") return; // the arbiter has moved on to another page
     if (!sendOptOut) {
       frame.refused = true;
+      const note =
+        reason === "handed_back" ? "popupFound after hand-back" : "popupFound after bouncer claim";
       await this.logAdd(
         tabId,
         top,
-        this.entry(from, cmp, now, {
-          outcome: "deferred",
-          notes: ["popupFound after bouncer claim"],
-        }),
+        this.entry(from, cmp, now, { outcome: "deferred", notes: [note] }),
       );
       return;
     }
@@ -572,8 +576,9 @@ export class AutoconsentHost {
       // finish. That rule runs only in this same document, whose one detection pass ended before
       // the centre existed (and the hiding keeps its popup from showing), so nothing finishes the
       // opt-out. Waiting out the deadline would only keep both hidden until TrustArc-top's own
-      // cleanup shows them again ten seconds on.
-      return this.fail(s, frameId, o, "opt_out_unfinished", false);
+      // cleanup shows them again ten seconds on. In the top frame the page goes back to Bouncer's
+      // own path, which can finish the refusal in the centre that is now open (§2b).
+      return this.fail(s, frameId, o, "opt_out_unfinished", false, frameId === 0);
     }
     if (!o?.watching) return;
     if (lifecycle === "optOutFailed") {
@@ -605,6 +610,8 @@ export class AutoconsentHost {
    * `stillRunning`: autoconsent may yet finish (a timeout), so a late result still counts and its
    * `report`s are watched for a re-hide. The put-back goes out before the log is written, and
    * neither a failed settings read (the default puts it back) nor a failed write holds it up.
+   * `handBack`: the arbiter gives the page back to Bouncer's own path before the top frame hears
+   * the outcome, so the own path's claim, which follows it, can be granted.
    */
   private async fail(
     s: Step,
@@ -612,6 +619,7 @@ export class AutoconsentHost {
     o: OptOut,
     reason: string,
     stillRunning: boolean,
+    handBack = false,
   ): Promise<void> {
     this.stop(s.tabId, frameId, o, stillRunning ? "timedOut" : "ended");
     const restore = await this.settings().then(
@@ -622,7 +630,12 @@ export class AutoconsentHost {
       this.toFrame(s, frameId, { type: "restoreAcStyles" });
       o.watching = stillRunning;
     }
-    this.toFrame(s, 0, { type: "acOutcome", outcome: "failed" });
+    const handedBack = handBack && (await this.arb.handBack(s.tabId, o.top));
+    this.toFrame(s, 0, {
+      type: "acOutcome",
+      outcome: "failed",
+      ...(handedBack ? { handedBack: true as const } : {}),
+    });
     await this.logPatch(s.tabId, o, { outcome: "failed", reason });
   }
 

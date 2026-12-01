@@ -1,0 +1,24 @@
+<!doctype html><html><head><meta charset="utf-8"><title>TrustArc banner with its preference centre open</title><style>
+body { font: 16px system-ui; margin: 0; } main { padding: 24px; height: 3000px; }
+#truste-consent-track { position: fixed; left: 0; right: 0; bottom: 0; background: #222; color: #fff; padding: 16px; z-index: 9999; }
+.truste_overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); z-index: 10000; }
+.truste_popframe { position: fixed; inset: 10% 20%; background: #fff; border: 1px solid #999; padding: 16px; z-index: 10001; }
+</style></head>
+<body><main><h1>TrustArc, as on ibm.com, after autoconsent's TrustArc-top opened the centre</h1><p>Expected: the centre, on top, is refused ("Accept required"), not the banner under its overlay.</p></main>
+<div id="truste-consent-track"><div id="truste-consent-content">About cookies on this site. Our websites require some cookies to function properly (required). Other cookies may be used with your consent.
+  <button id="truste-consent-button" onclick="window.__clicked='accept'">Accept All</button> <button id="truste-show-consent" onclick="window.__clicked='more'">More options</button></div></div>
+<div class="truste_overlay" id="pop-div1"></div>
+<div class="truste_popframe" id="pop-frame1"><h2>Your choice regarding cookies on this site</h2>
+  <p>Please choose whether this site may use Functional and/or Personalization cookies.</p>
+  <label><input type="checkbox" checked disabled> Required Cookies</label><br>
+  <label><input type="checkbox" checked> Functional Cookies</label><br>
+  <button id="required" onclick="decide('required')">Accept required</button> <button onclick="decide('custom')">Accept custom settings</button>
+</div>
+<script>
+window.centreStuck = false; // the centre ignores its buttons
+function decide(how) {
+  window.__clicked = how;
+  if (window.centreStuck) return;
+  for (const id of ['pop-frame1', 'pop-div1', 'truste-consent-track']) document.getElementById(id)?.remove();
+}
+</script></body></html>

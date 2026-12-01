@@ -4,6 +4,11 @@
  */
 export const CLAIM_WAIT_MS = 1500;
 export const PANEL_WAIT_MS = 3000;
+/**
+ * After autoconsent hands a page back (§2b), how long a candidate must stay as reported before it
+ * is judged: the UI autoconsent's rule opened (a preference centre) may still be rendering.
+ */
+export const HANDBACK_SETTLE_MS = 1000;
 export const VERIFY_GONE_MS = 3000;
 export const VERIFY_STAY_MS = 2000;
 export const DETECT_WATCH_MS = 20000;
